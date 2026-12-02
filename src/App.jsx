@@ -1478,18 +1478,87 @@ function App() {
     }
   };
 
+  const isMissingHolidaysTableError = (err) => {
+    const msg = String(err?.message || '').toLowerCase();
+    return msg.includes('schema cache') || msg.includes('does not exist') || err?.code === 'PGRST205' || err?.code === '42P01';
+  };
+
+  const saveHolidaysToEmployeeDocs = async (holidaysList) => {
+    const sorted = [...holidaysList].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    const now = new Date().toISOString();
+
+    const { data: existingCfg } = await supabase
+      .from('employee_documents')
+      .select('id, employee_id')
+      .eq('document_type', 'company_holiday_config')
+      .order('uploaded_at', { ascending: false })
+      .limit(1);
+
+    if (existingCfg && existingCfg[0]) {
+      const { error: updErr } = await supabase
+        .from('employee_documents')
+        .update({
+          file_name: 'TOSBS_Company_Holidays.json',
+          file_url: JSON.stringify(sorted),
+          uploaded_at: now
+        })
+        .eq('id', existingCfg[0].id);
+      if (updErr) throw updErr;
+      return sorted;
+    }
+
+    let anchorEmpId = employees && employees.length > 0 ? employees[0].id : null;
+    if (!anchorEmpId) {
+      const { data: profRows } = await supabase.from('profiles').select('id').limit(1);
+      anchorEmpId = profRows?.[0]?.id || null;
+    }
+    if (!anchorEmpId) {
+      throw new Error('No employee profile available to store holiday configuration.');
+    }
+
+    const { error: insErr } = await supabase
+      .from('employee_documents')
+      .insert([{
+        employee_id: anchorEmpId,
+        document_type: 'company_holiday_config',
+        file_name: 'TOSBS_Company_Holidays.json',
+        file_url: JSON.stringify(sorted),
+        uploaded_at: now
+      }]);
+    if (insErr) throw insErr;
+    return sorted;
+  };
+
   const loadHolidays = async () => {
     try {
       const { data, error } = await supabase
         .from('holidays')
         .select('*')
         .order('date', { ascending: true });
-      if (error) {
-        console.warn('Could not load holidays from database, using defaults:', error);
+      if (!error && data) {
+        setHolidays(data);
         return;
       }
-      if (data) {
-        setHolidays(data);
+      // Fallback: load holidays from employee_documents if public.holidays table does not exist yet
+      const { data: docRows, error: docErr } = await supabase
+        .from('employee_documents')
+        .select('*')
+        .eq('document_type', 'company_holiday_config')
+        .order('uploaded_at', { ascending: false })
+        .limit(1);
+      if (!docErr && docRows && docRows[0]?.file_url) {
+        try {
+          const parsed = JSON.parse(docRows[0].file_url);
+          if (Array.isArray(parsed)) {
+            setHolidays(parsed);
+            return;
+          }
+        } catch (parseErr) {
+          console.warn('Could not parse company_holiday_config JSON:', parseErr);
+        }
+      }
+      if (error) {
+        console.warn('Could not load holidays from database, using defaults:', error);
       }
     } catch (e) {
       console.warn('Could not load holidays from database, using defaults:', e);
@@ -1626,10 +1695,21 @@ function App() {
         .from('holidays')
         .upsert(holidayRows, { onConflict: 'date' });
 
+      let usedDocFallback = false;
       if (error) {
-        console.error('Error saving holiday:', error);
-        alert('Failed to save holiday: ' + error.message);
-        return;
+        if (isMissingHolidaysTableError(error)) {
+          const byDate = new Map((holidays || []).map(h => [h.date, h]));
+          for (const hr of holidayRows) {
+            byDate.set(hr.date, { ...hr, id: byDate.get(hr.date)?.id || `hol_${hr.date}` });
+          }
+          const savedSorted = await saveHolidaysToEmployeeDocs(Array.from(byDate.values()));
+          setHolidays(savedSorted);
+          usedDocFallback = true;
+        } else {
+          console.error('Error saving holiday:', error);
+          alert('Failed to save holiday: ' + error.message);
+          return;
+        }
       }
 
       let syncNote = '';
@@ -1649,7 +1729,9 @@ function App() {
 
       alert(`Saved ${dates.length} holiday date(s) for "${holidayName}".${syncNote}`);
       setNewHoliday({ from_date: istDate(), to_date: istDate(), name: '', is_paid: true, recurring: false });
-      await loadHolidays();
+      if (!usedDocFallback) {
+        await loadHolidays();
+      }
       await loadHrAttendance();
       if (hrSalaryEmployee) {
         await computeSalary(hrSalaryEmployee, salaryMonth);
@@ -1697,9 +1779,15 @@ function App() {
       const { error } = await q;
 
       if (error) {
-        console.error('Error deleting holiday:', error);
-        alert('Failed to delete holiday: ' + error.message);
-        return;
+        if (isMissingHolidaysTableError(error)) {
+          const remaining = (holidays || []).filter(h => (date ? h.date !== date : h.id !== id));
+          const savedSorted = await saveHolidaysToEmployeeDocs(remaining);
+          setHolidays(savedSorted);
+        } else {
+          console.error('Error deleting holiday:', error);
+          alert('Failed to delete holiday: ' + error.message);
+          return;
+        }
       }
 
       // Clean up holiday-marked attendance rows for that date (never touches Present/Absent/Leave)
