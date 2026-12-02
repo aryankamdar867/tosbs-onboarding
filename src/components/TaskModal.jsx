@@ -60,6 +60,13 @@ export const TaskModal = ({
       const taskId = task?.id || `task_${Date.now()}`;
       const now = new Date().toISOString();
 
+      const preservedCompliance = task?.compliance
+        ? {
+            ...task.compliance,
+            internal_target_date: dueDate || task.compliance.internal_target_date
+          }
+        : null;
+
       const taskPayload = {
         id: taskId,
         employee_id: selectedEmpId,
@@ -76,9 +83,12 @@ export const TaskModal = ({
         assigned_at: task?.assigned_at || now,
         status: task?.status || 'assigned',
         submission_notes: task?.submission_notes || '',
+        deliverable_url: task?.deliverable_url || '',
         submitted_at: task?.submitted_at || null,
         completed_at: task?.completed_at || null,
         scorecard: task?.scorecard || null,
+        client_delay: task?.client_delay || null,
+        ...(task?.is_compliance || preservedCompliance ? { is_compliance: true, compliance: preservedCompliance } : {}),
         updated_at: now
       };
 
@@ -159,6 +169,21 @@ export const TaskModal = ({
           })
           .eq('id', task.doc_id);
         if (updErr) throw updErr;
+      }
+
+      if (task?.is_compliance || task?.compliance) {
+        try {
+          const leadTarget = task.compliance?.reviewing_lead || task.assigned_by || 'Lead';
+          await supabase.from('notifications').insert({
+            employee_id: null,
+            title: `📋 Compliance Task Submitted — ${task.compliance?.client_name || task.title}`,
+            message: `${task.employee_name || 'Employee'} submitted "${task.title}" (${task.compliance?.category || task.category}) for review by ${leadTarget}. <!--LEAD_ONLY:${leadTarget}-->`,
+            is_announcement: false,
+            created_at: now
+          });
+        } catch (notifErr) {
+          console.error('Failed to insert compliance submission notification:', notifErr);
+        }
       }
 
       setSuccessMsg('Task submitted successfully! Lead will review and evaluate your deliverables.');
@@ -394,6 +419,11 @@ export const TaskModal = ({
                     <option value="Technical & Development">Technical & Development</option>
                     <option value="Sales & Marketing">Sales & Marketing</option>
                     <option value="HR & Compliance">HR & Compliance</option>
+                    <option value="GST">GST Compliance</option>
+                    <option value="Income Tax">Income Tax / ITR</option>
+                    <option value="TDS">TDS Compliance</option>
+                    <option value="Audit">Audit</option>
+                    <option value="Other Compliance">Other Compliance</option>
                     <option value="General">General Deliverable</option>
                   </select>
                 </div>

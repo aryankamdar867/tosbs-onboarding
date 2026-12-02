@@ -13,6 +13,7 @@ export const ScorecardDocument = ({ data, id = 'tosbs-performance-scorecard-doc'
   const evaluationDate = data.evaluationDate || data.evaluated_at ? new Date(data.evaluationDate || data.evaluated_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
   const evaluatorName = data.evaluatorName || data.evaluated_by || 'Performance Lead';
   const evaluatorTitle = data.evaluatorTitle || 'Performance & Operations Lead';
+  const clientDelayExemptedHours = Number(data.client_delay_exempted_hours || data.clientDelayExemptedHours || 0);
 
   // Ratings
   const ratings = data.ratings || {
@@ -212,6 +213,24 @@ export const ScorecardDocument = ({ data, id = 'tosbs-performance-scorecard-doc'
                 <strong style={{ color: '#374151' }}>Evaluated By:</strong> <span style={{ color: '#111827', fontWeight: 600 }}>{evaluatorName}</span>
               </p>
             </div>
+            {clientDelayExemptedHours > 0 && (
+              <div style={{
+                gridColumn: '1 / -1',
+                marginTop: '6px',
+                paddingTop: '8px',
+                borderTop: '1px dashed #d1d5db',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                fontSize: '11px',
+                color: '#92400e'
+              }}>
+                <span style={{ fontSize: '14px' }}>⏳</span>
+                <span>
+                  <strong>Client Document Delay Exemption:</strong> {clientDelayExemptedHours}h paused from turnaround/timeliness metrics per verified client delay records.
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Performance Summary Banner */}

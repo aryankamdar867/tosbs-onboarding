@@ -103,7 +103,14 @@ export const ScorecardModal = ({
         gradeLabel: gradeInfo.label,
         strengths: strengths.trim(),
         improvements: improvements.trim(),
-        remarks: remarks.trim()
+        remarks: remarks.trim(),
+        client_delay_exempted_hours: (() => {
+          let h = Number(task.client_delay?.total_blocked_hours || 0);
+          if (task.client_delay?.current_delay?.reported_at) {
+            h += Math.round((Date.now() - new Date(task.client_delay.current_delay.reported_at).getTime()) / (1000 * 60 * 60) * 10) / 10;
+          }
+          return h;
+        })()
       };
 
       // Updated task payload
@@ -153,6 +160,20 @@ export const ScorecardModal = ({
             file_url: JSON.stringify(scorecardPayload),
             uploaded_at: evaluationDate
           }]);
+      }
+
+      if (task.is_compliance || task.compliance) {
+        try {
+          await supabase.from('notifications').insert({
+            employee_id: task.employee_id,
+            title: `✅ Compliance Task Approved — ${task.compliance?.client_name || task.title}`,
+            message: `Your compliance deliverable "${task.title}" has been reviewed & approved (${gradeInfo.grade}, ${percentage}%) by ${scorecardPayload.evaluatorName}.`,
+            is_announcement: false,
+            created_at: evaluationDate
+          });
+        } catch (notifErr) {
+          console.error('Failed to insert compliance approval notification:', notifErr);
+        }
       }
 
       setSaveSuccessMsg('Performance Scorecard generated and saved successfully!');
@@ -435,6 +456,39 @@ export const ScorecardModal = ({
                   </div>
                 )}
               </div>
+
+              {/* Client Delay Exemption Notice */}
+              {(() => {
+                const delayHist = task.client_delay?.history || [];
+                const currDelay = task.client_delay?.current_delay;
+                let totalBlockedHours = Number(task.client_delay?.total_blocked_hours || 0);
+                if (currDelay?.reported_at) {
+                  const activeHours = Math.round((Date.now() - new Date(currDelay.reported_at).getTime()) / (1000 * 60 * 60) * 10) / 10;
+                  totalBlockedHours += activeHours;
+                }
+                const periodsCount = delayHist.length + (currDelay ? 1 : 0);
+                if (totalBlockedHours <= 0 && periodsCount === 0) return null;
+
+                const days = Math.floor(totalBlockedHours / 24);
+                const hrs = Math.round((totalBlockedHours % 24) * 10) / 10;
+                const durStr = days > 0 ? `${days}d ${hrs}h` : `${totalBlockedHours}h`;
+
+                return (
+                  <div style={{
+                    padding: '10px 14px',
+                    backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.3)',
+                    borderRadius: '8px',
+                    marginBottom: '1.25rem',
+                    fontSize: '0.82rem',
+                    color: '#fef3c7',
+                    lineHeight: 1.5
+                  }}>
+                    <strong style={{ color: '#f59e0b' }}>ℹ️ Client Document Delay Exemption: </strong>
+                    This task was blocked for <strong>{durStr}</strong> across {periodsCount} documented delay period(s). In accordance with CA workflow policy, verified client document delays are excluded from employee timeliness scoring and must not be penalized.
+                  </div>
+                );
+              })()}
 
               {/* Live Score Banner */}
               <div style={{

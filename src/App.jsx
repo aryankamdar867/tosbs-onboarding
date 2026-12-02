@@ -13,6 +13,18 @@ import TaskModal from './components/TaskModal';
 import ScorecardModal from './components/ScorecardModal';
 import ScorecardDocument from './components/ScorecardDocument';
 import PerformanceDashboard from './components/PerformanceDashboard';
+import ClientDelayModal from './components/ClientDelayModal';
+import ComplianceCalendarModal from './components/ComplianceCalendarModal';
+import ComplianceConfigModal from './components/ComplianceConfigModal';
+import {
+  DEFAULT_COMPLIANCE_CATEGORIES,
+  DEFAULT_REMINDER_SETTINGS,
+  getTodayISTString,
+  getEffectiveDeadlineStatus,
+  formatDisplayDate,
+  mergeCalendarAndTasks,
+  evaluateComplianceReminders
+} from './utils/complianceHelpers';
 import {
   sendResendEmail,
   sendOfferLetterEmail,
@@ -326,8 +338,23 @@ function App() {
   const [selectedPerformanceTask, setSelectedPerformanceTask] = useState(null);
   const [isScorecardModalOpen, setIsScorecardModalOpen] = useState(false);
   const [scorecardModalMode, setScorecardModalMode] = useState('view'); // 'view' | 'evaluate'
+  const [isClientDelayModalOpen, setIsClientDelayModalOpen] = useState(false);
+  const [selectedDelayTask, setSelectedDelayTask] = useState(null);
   const [employeeTasks, setEmployeeTasks] = useState([]);
   const [employeePerformanceLoading, setEmployeePerformanceLoading] = useState(false);
+
+  // Compliance Calendar & Deadlines State (Phase 2)
+  const [complianceEntries, setComplianceEntries] = useState([]);
+  const [complianceConfig, setComplianceConfig] = useState({
+    doc_id: null,
+    categories: DEFAULT_COMPLIANCE_CATEGORIES,
+    reminder_settings: DEFAULT_REMINDER_SETTINGS
+  });
+  const [leadNotifications, setLeadNotifications] = useState([]);
+  const [isComplianceCalendarModalOpen, setIsComplianceCalendarModalOpen] = useState(false);
+  const [selectedComplianceEntry, setSelectedComplianceEntry] = useState(null);
+  const [calendarDefaultDate, setCalendarDefaultDate] = useState('');
+  const [isComplianceConfigModalOpen, setIsComplianceConfigModalOpen] = useState(false);
 
   // Performance Lead Portal State (Amar, Ruchi, Riya, HR)
   const [leadUser, setLeadUser] = useState(null);
@@ -365,7 +392,8 @@ function App() {
 
   // Holidays state (managed in DB holidays table with fallback)
   const [holidays, setHolidays] = useState(DEFAULT_HOLIDAYS);
-  const [newHoliday, setNewHoliday] = useState({ date: istDate(), name: '', is_paid: true, recurring: false });
+  const [newHoliday, setNewHoliday] = useState({ from_date: istDate(), to_date: istDate(), name: '', is_paid: true, recurring: false });
+  const [holidaySyncing, setHolidaySyncing] = useState(false);
 
   // Payroll snapshots state (payroll_runs table)
   const [payrollSnapshots, setPayrollSnapshots] = useState({});
@@ -479,7 +507,7 @@ function App() {
     loadPayrollSnapshots();
   }, []);
 
-  useEffect(() => { if (hrUser) { loadEmployees(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
+  useEffect(() => { if (hrUser) { loadEmployees(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadComplianceData(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
 
   useEffect(() => {
     if (activeEmployee?.id) {
@@ -627,6 +655,7 @@ function App() {
       setPerfLoginError('');
       setCurrentView('performance-dashboard');
       loadPerformanceData();
+      loadComplianceData();
       loadEmployees();
     } else {
       setPerfLoginError('Invalid username or password for Task Management portal.');
@@ -1467,18 +1496,135 @@ function App() {
     }
   };
 
+  const expandHolidayDateRange = (fromStr, toStr) => {
+    const startStr = fromStr;
+    const endStr = toStr || fromStr;
+    const start = new Date(`${startStr}T00:00:00Z`);
+    const end = new Date(`${endStr}T00:00:00Z`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return [];
+    const dates = [];
+    const cur = new Date(start);
+    while (cur <= end && dates.length <= 62) {
+      dates.push(cur.toISOString().split('T')[0]);
+      cur.setUTCDate(cur.getUTCDate() + 1);
+    }
+    return dates;
+  };
+
+  const syncPaidHolidayDatesToAttendance = async (dateToNameMap) => {
+    const datesList = Object.keys(dateToNameMap || {});
+    if (datesList.length === 0) return { markedCount: 0, skippedWorked: 0 };
+
+    // Determine active employees eligible for attendance marking
+    let empList = employees;
+    if (!empList || empList.length === 0) {
+      const { data: profData } = await supabase.from('profiles').select('*');
+      empList = (profData || []).filter(e => e.role !== 'announcement' && e.status !== 'announcement');
+    }
+    const activeEmps = (empList || []).filter(
+      e => ['approved', 'digilocker_verified'].includes(e.status) && e.role !== 'hr' && e.role !== 'announcement'
+    );
+    if (activeEmps.length === 0) return { markedCount: 0, skippedWorked: 0 };
+
+    // Fetch joining dates so pre-joining days are not marked
+    const dojMap = {};
+    try {
+      const { data: detailsData } = await supabase
+        .from('employee_details')
+        .select('employee_id, date_of_joining');
+      for (const d of (detailsData || [])) {
+        if (d.employee_id && d.date_of_joining) {
+          dojMap[d.employee_id] = String(d.date_of_joining).split('T')[0];
+        }
+      }
+    } catch (e) {
+      console.warn('Could not fetch joining dates while syncing holiday attendance:', e);
+    }
+
+    // Fetch existing attendance rows across these holiday dates so we never overwrite worked days
+    const { data: existingRows, error: fetchAttErr } = await supabase
+      .from('attendance')
+      .select('employee_id, date, status')
+      .in('date', datesList);
+    if (fetchAttErr) throw fetchAttErr;
+
+    const existingMap = new Map();
+    for (const r of (existingRows || [])) {
+      existingMap.set(`${r.employee_id}_${r.date}`, (r.status || '').toLowerCase().trim());
+    }
+
+    const upsertPayloads = [];
+    let skippedWorked = 0;
+    const workedStatuses = new Set(['present', 'p', 'half_day', 'hd', 'tour', 'on_tour', 'comp_off', 'co']);
+
+    for (const dateStr of datesList) {
+      const hName = dateToNameMap[dateStr] || 'Company Holiday';
+      for (const emp of activeEmps) {
+        const doj = dojMap[emp.id];
+        if (doj && dateStr < doj) continue;
+
+        const existingSt = existingMap.get(`${emp.id}_${dateStr}`);
+        if (existingSt && workedStatuses.has(existingSt)) {
+          skippedWorked += 1;
+          continue;
+        }
+
+        upsertPayloads.push({
+          employee_id: emp.id,
+          date: dateStr,
+          status: 'holiday',
+          work_type: null,
+          wfh_reason: `Paid Holiday: ${hName}`
+        });
+      }
+    }
+
+    if (upsertPayloads.length > 0) {
+      const { error: upsertErr } = await supabase
+        .from('attendance')
+        .upsert(upsertPayloads, { onConflict: 'employee_id,date' });
+      if (upsertErr) throw upsertErr;
+    }
+
+    return { markedCount: upsertPayloads.length, skippedWorked };
+  };
+
   const handleAddHoliday = async () => {
-    if (!newHoliday.date || !newHoliday.name.trim()) {
-      alert('Please provide both holiday date and name.');
+    const fromDate = newHoliday.from_date;
+    const toDate = newHoliday.to_date || newHoliday.from_date;
+    const holidayName = newHoliday.name.trim();
+
+    if (!fromDate || !holidayName) {
+      alert('Please provide From Date and Holiday Name.');
       return;
     }
+    if (toDate < fromDate) {
+      alert('To Date cannot be earlier than From Date.');
+      return;
+    }
+
+    const dates = expandHolidayDateRange(fromDate, toDate);
+    if (dates.length === 0) {
+      alert('Invalid holiday date range.');
+      return;
+    }
+    if (dates.length > 60) {
+      alert('Holiday range cannot exceed 60 consecutive days.');
+      return;
+    }
+
+    setHolidaySyncing(true);
     try {
-      const { error } = await supabase.from('holidays').upsert({
-        date: newHoliday.date,
-        name: newHoliday.name.trim(),
+      const holidayRows = dates.map(d => ({
+        date: d,
+        name: holidayName,
         is_paid: Boolean(newHoliday.is_paid),
         recurring: Boolean(newHoliday.recurring),
-      }, { onConflict: 'date' });
+      }));
+
+      const { error } = await supabase
+        .from('holidays')
+        .upsert(holidayRows, { onConflict: 'date' });
 
       if (error) {
         console.error('Error saving holiday:', error);
@@ -1486,20 +1632,64 @@ function App() {
         return;
       }
 
-      alert('Holiday saved successfully.');
-      setNewHoliday({ date: istDate(), name: '', is_paid: true, recurring: false });
+      let syncNote = '';
+      if (newHoliday.is_paid) {
+        try {
+          const dateToNameMap = {};
+          for (const d of dates) dateToNameMap[d] = holidayName;
+          const { markedCount } = await syncPaidHolidayDatesToAttendance(dateToNameMap);
+          syncNote = ` Attendance marked as Holiday (${markedCount} employee-day record(s)).`;
+        } catch (syncErr) {
+          console.error('Holiday saved, but failed to mark attendance:', syncErr);
+          syncNote = ` (Warning: attendance sync failed — ${syncErr.message})`;
+        }
+      } else {
+        syncNote = ' (Unpaid holiday: attendance not marked as paid holiday.)';
+      }
+
+      alert(`Saved ${dates.length} holiday date(s) for "${holidayName}".${syncNote}`);
+      setNewHoliday({ from_date: istDate(), to_date: istDate(), name: '', is_paid: true, recurring: false });
       await loadHolidays();
+      await loadHrAttendance();
       if (hrSalaryEmployee) {
         await computeSalary(hrSalaryEmployee, salaryMonth);
       }
     } catch (err) {
       console.error('Error saving holiday:', err);
       alert('Failed to save holiday: ' + (err.message || 'Unknown error'));
+    } finally {
+      setHolidaySyncing(false);
+    }
+  };
+
+  const handleSyncAllPaidHolidaysToAttendance = async () => {
+    const paidHolidays = (holidays || []).filter(h => h.is_paid !== false && h.date);
+    if (paidHolidays.length === 0) {
+      alert('No paid holidays found to sync.');
+      return;
+    }
+    if (!window.confirm(`Sync attendance status to "Holiday" for all ${paidHolidays.length} configured paid holiday date(s)? Already-worked (Present/Half Day/Tour) records will NOT be overwritten.`)) {
+      return;
+    }
+    setHolidaySyncing(true);
+    try {
+      const dateToNameMap = {};
+      for (const h of paidHolidays) {
+        dateToNameMap[h.date] = h.name || 'Paid Holiday';
+      }
+      const { markedCount, skippedWorked } = await syncPaidHolidayDatesToAttendance(dateToNameMap);
+      await loadHrAttendance();
+      alert(`Synced ${paidHolidays.length} paid holiday date(s) to Attendance (${markedCount} record(s) marked, ${skippedWorked} worked record(s) preserved).`);
+    } catch (err) {
+      console.error('Error syncing paid holidays to attendance:', err);
+      alert('Failed to sync paid holidays: ' + (err.message || 'Unknown error'));
+    } finally {
+      setHolidaySyncing(false);
     }
   };
 
   const handleDeleteHoliday = async (id, date) => {
-    if (!window.confirm(`Are you sure you want to delete the holiday for ${date}?`)) return;
+    if (!window.confirm(`Are you sure you want to delete the holiday for ${date}? Auto-marked "Holiday" attendance rows for this date will also be cleared.`)) return;
     try {
       let q = supabase.from('holidays').delete();
       if (id) q = q.eq('id', id);
@@ -1512,8 +1702,22 @@ function App() {
         return;
       }
 
+      // Clean up holiday-marked attendance rows for that date (never touches Present/Absent/Leave)
+      if (date) {
+        try {
+          await supabase
+            .from('attendance')
+            .delete()
+            .eq('date', date)
+            .eq('status', 'holiday');
+        } catch (attDelErr) {
+          console.warn('Could not clean up holiday attendance rows:', attDelErr);
+        }
+      }
+
       setHolidays(prev => prev.filter(h => (id ? h.id !== id : h.date !== date)));
       alert('Holiday removed.');
+      await loadHrAttendance();
       if (hrSalaryEmployee) {
         await computeSalary(hrSalaryEmployee, salaryMonth);
       }
@@ -2749,10 +2953,18 @@ function App() {
         created_at: p.created_at
       }));
 
-      const rawNotifs = (notifAnns || []).map(n => ({
-        ...n,
-        is_announcement: n.is_announcement !== false,
-      }));
+      const rawNotifs = (notifAnns || [])
+        .filter(n => {
+          // Do not expose lead-only compliance alerts in employee notification feeds
+          if (empId && !n.employee_id && n.is_announcement === false && String(n.message || '').includes('<!--LEAD_ONLY:')) {
+            return false;
+          }
+          return true;
+        })
+        .map(n => ({
+          ...n,
+          is_announcement: n.is_announcement !== false,
+        }));
 
       const combined = [...mappedProfAnns];
       for (const n of rawNotifs) {
@@ -3576,6 +3788,523 @@ const loadReimbursements = async (empId) => {
       }
     } catch (err) {
       console.error('Error updating task status:', err);
+    }
+  };
+
+  const handleSaveClientDelay = async (updatedTaskPayload, meta = {}) => {
+    try {
+      const now = new Date().toISOString();
+      const updated = {
+        ...updatedTaskPayload,
+        updated_at: now
+      };
+
+      if (updated.doc_id) {
+        const { error } = await supabase
+          .from('employee_documents')
+          .update({
+            file_url: JSON.stringify(updated),
+            uploaded_at: now
+          })
+          .eq('id', updated.doc_id);
+
+        if (error) {
+          console.error('Error saving client delay to database:', error);
+          alert('Failed to save client delay update: ' + error.message);
+          return;
+        }
+      }
+
+      // Update in-memory state
+      setPerformanceTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
+      setEmployeeTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
+      setSelectedDelayTask(updated);
+
+      // Broadcast notification to assigned admin or HR
+      const isReport = meta.action === 'report' || meta.type === 'delay_reported';
+      const isResolve = meta.action === 'resolve' || meta.type === 'delay_resolved';
+      try {
+        if (isReport) {
+          const desc = meta.description || meta.delayRecord?.description || 'Missing client records';
+          await supabase.from('notifications').insert({
+            employee_id: null,
+            title: `⏳ Client Delay Reported — ${updated.employee_name || 'Employee'}`,
+            message: `Task "${updated.title}" assigned by ${updated.assigned_by || 'Admin'} is paused waiting for client documents: ${desc}. <!--LEAD_ONLY:${updated.assigned_by || 'Lead'}-->`,
+            is_announcement: false
+          });
+        } else if (isResolve) {
+          await supabase.from('notifications').insert({
+            employee_id: null,
+            title: `✓ Client Delay Resolved — ${updated.employee_name || 'Employee'}`,
+            message: `Client documents received for task "${updated.title}". Task has resumed to In Progress. <!--LEAD_ONLY:${updated.assigned_by || 'Lead'}-->`,
+            is_announcement: false
+          });
+        }
+      } catch (notifErr) {
+        console.error('Failed to dispatch client delay notification:', notifErr);
+      }
+
+      if (isReport || isResolve) {
+        setIsClientDelayModalOpen(false);
+        setSelectedDelayTask(null);
+      }
+    } catch (err) {
+      console.error('Error in handleSaveClientDelay:', err);
+      alert('Error updating client delay: ' + (err.message || 'Please try again.'));
+    }
+  };
+
+  // ---------- Phase 2: Compliance Calendar & Statutory Deadlines Handlers ----------
+  const loadComplianceData = async () => {
+    try {
+      const [entriesRes, configRes, notifsRes] = await Promise.all([
+        supabase
+          .from('employee_documents')
+          .select('*')
+          .eq('document_type', 'compliance_calendar_entry')
+          .order('uploaded_at', { ascending: false }),
+        supabase
+          .from('employee_documents')
+          .select('*')
+          .eq('document_type', 'compliance_config')
+          .order('uploaded_at', { ascending: false })
+          .limit(1),
+        supabase
+          .from('notifications')
+          .select('*')
+          .eq('is_announcement', false)
+          .order('created_at', { ascending: false })
+          .limit(30)
+      ]);
+
+      if (!entriesRes.error && Array.isArray(entriesRes.data)) {
+        const parsedEntries = entriesRes.data.map(doc => {
+          let payload = {};
+          try {
+            payload = typeof doc.file_url === 'string' && doc.file_url.startsWith('{')
+              ? JSON.parse(doc.file_url)
+              : { compliance_name: doc.file_name || 'Compliance Entry' };
+          } catch {
+            payload = { compliance_name: doc.file_name || 'Compliance Entry' };
+          }
+          return {
+            ...payload,
+            doc_id: doc.id,
+            id: payload.id || doc.id
+          };
+        });
+        setComplianceEntries(parsedEntries);
+      }
+
+      if (!configRes.error && Array.isArray(configRes.data) && configRes.data[0]) {
+        const cfgDoc = configRes.data[0];
+        try {
+          const parsedCfg = typeof cfgDoc.file_url === 'string' && cfgDoc.file_url.startsWith('{')
+            ? JSON.parse(cfgDoc.file_url)
+            : {};
+          setComplianceConfig({
+            doc_id: cfgDoc.id,
+            categories: Array.isArray(parsedCfg.categories) && parsedCfg.categories.length > 0
+              ? parsedCfg.categories
+              : DEFAULT_COMPLIANCE_CATEGORIES,
+            reminder_settings: {
+              ...DEFAULT_REMINDER_SETTINGS,
+              ...(parsedCfg.reminder_settings || {})
+            }
+          });
+        } catch (e) {
+          console.warn('Could not parse compliance_config, using defaults:', e);
+        }
+      }
+
+      if (!notifsRes.error && Array.isArray(notifsRes.data)) {
+        setLeadNotifications(notifsRes.data);
+      }
+    } catch (err) {
+      console.error('Error loading compliance calendar data:', err);
+    }
+  };
+
+  const handleSaveComplianceEntry = async (payload) => {
+    if (!leadUser && !hrUser) {
+      throw new Error('Unauthorized: Only leads or admins can modify compliance deadlines.');
+    }
+
+    const now = new Date().toISOString();
+    const anchorEmployeeId =
+      payload.assigned_employee_id ||
+      payload.existingEntry?.assigned_employee_id ||
+      (employees && employees.length > 0 ? employees[0].id : null);
+
+    if (!anchorEmployeeId) {
+      throw new Error('At least one employee profile is required in the system before saving a calendar entry.');
+    }
+
+    const calId = payload.existingEntry?.id || `comp_${Date.now()}`;
+    const existingTask = payload.existingEntry?.linked_task || null;
+    let linkedTaskId = existingTask?.id || payload.existingEntry?.linked_task_id || null;
+    let linkedTaskDocId = existingTask?.doc_id || null;
+
+    const assignedEmp = employees.find(e => e.id === payload.assigned_employee_id);
+
+    // 1. Create or update linked task safely (NEVER creating duplicates on edit)
+    if (payload.should_create_task && !existingTask && payload.assigned_employee_id) {
+      const newTaskId = `task_${Date.now()}`;
+      const newTaskPayload = {
+        id: newTaskId,
+        employee_id: payload.assigned_employee_id,
+        employee_name: assignedEmp?.full_name || 'Employee',
+        employee_code: assignedEmp?.short_code || 'TOSBS',
+        employee_position: assignedEmp?.position || 'Associate',
+        title: payload.compliance_name,
+        category: payload.category,
+        priority: payload.priority || 'High',
+        due_date: payload.internal_target_date || payload.statutory_due_date,
+        description: payload.description || `${payload.category}${payload.subcategory ? ' — ' + payload.subcategory : ''} for ${payload.client_name}`,
+        estimated_hours: payload.estimated_hours || '6',
+        assigned_by: payload.reviewing_lead || leadUser?.name || 'Task Lead',
+        assigned_at: now,
+        status: 'assigned',
+        submission_notes: '',
+        deliverable_url: '',
+        submitted_at: null,
+        completed_at: null,
+        scorecard: null,
+        client_delay: null,
+        is_compliance: true,
+        compliance: {
+          calendar_entry_id: calId,
+          client_name: payload.client_name,
+          category: payload.category,
+          subcategory: payload.subcategory,
+          financial_year: payload.financial_year,
+          assessment_year: payload.assessment_year,
+          statutory_due_date: payload.statutory_due_date,
+          statutory_date_source: payload.statutory_date_source || 'manual',
+          statutory_source_ref: payload.statutory_source_ref || '',
+          internal_target_date: payload.internal_target_date,
+          reviewing_lead: payload.reviewing_lead || leadUser?.name || 'Task Lead',
+          required_docs_checklist: payload.required_docs_checklist || [],
+          deadline_history: payload.deadline_history || [],
+          reminder_log: { sent_keys: [], overdue_count: 0, last_overdue_date: null },
+          created_by: payload.modifier_name,
+          created_at: now
+        },
+        updated_at: now
+      };
+
+      const { data: taskInsData, error: taskInsErr } = await supabase
+        .from('employee_documents')
+        .insert([{
+          employee_id: payload.assigned_employee_id,
+          document_type: 'performance_task',
+          file_name: `TOSBS_Task_${newTaskId}.json`,
+          file_url: JSON.stringify(newTaskPayload),
+          uploaded_at: now
+        }])
+        .select();
+
+      if (taskInsErr) throw taskInsErr;
+      linkedTaskId = newTaskId;
+      linkedTaskDocId = taskInsData?.[0]?.id || null;
+
+      // Notify assigned employee (if enabled)
+      if (complianceConfig?.reminder_settings?.notify_on_assignment !== false) {
+        try {
+          await supabase.from('notifications').insert({
+            employee_id: payload.assigned_employee_id,
+            title: `📌 New Compliance Task Assigned — ${payload.client_name}`,
+            message: `"${payload.compliance_name}" (${payload.category}${payload.subcategory ? ' / ' + payload.subcategory : ''}). Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.`,
+            is_announcement: false,
+            created_at: now
+          });
+        } catch (ne) {
+          console.error('Failed to notify employee of new compliance task:', ne);
+        }
+      }
+    } else if (existingTask && existingTask.doc_id) {
+      // Existing linked task: preserve status, scorecards, Phase 1 client_delay, and ONLY update deadlines if explicitly confirmed
+      const prevComp = existingTask.compliance || {};
+      const updatedTaskPayload = {
+        ...existingTask,
+        title: payload.compliance_name,
+        category: payload.category,
+        priority: payload.priority || existingTask.priority,
+        estimated_hours: payload.estimated_hours ?? existingTask.estimated_hours,
+        description: payload.description ?? existingTask.description,
+        assigned_by: payload.reviewing_lead || existingTask.assigned_by,
+        due_date: payload.sync_task_deadlines
+          ? (payload.internal_target_date || payload.statutory_due_date || existingTask.due_date)
+          : existingTask.due_date,
+        is_compliance: true,
+        compliance: {
+          ...prevComp,
+          calendar_entry_id: calId,
+          client_name: payload.client_name,
+          category: payload.category,
+          subcategory: payload.subcategory,
+          financial_year: payload.financial_year,
+          assessment_year: payload.assessment_year,
+          statutory_due_date: payload.sync_task_deadlines
+            ? payload.statutory_due_date
+            : (prevComp.statutory_due_date || payload.statutory_due_date),
+          statutory_date_source: payload.statutory_date_source || prevComp.statutory_date_source || 'manual',
+          statutory_source_ref: payload.statutory_source_ref || prevComp.statutory_source_ref || '',
+          internal_target_date: payload.sync_task_deadlines
+            ? payload.internal_target_date
+            : (prevComp.internal_target_date || payload.internal_target_date),
+          reviewing_lead: payload.reviewing_lead || prevComp.reviewing_lead,
+          required_docs_checklist: payload.required_docs_checklist || prevComp.required_docs_checklist || [],
+          deadline_history: payload.deadline_history || prevComp.deadline_history || [],
+          updated_by: payload.modifier_name,
+          updated_at: now
+        },
+        updated_at: now
+      };
+
+      const { error: taskUpdErr } = await supabase
+        .from('employee_documents')
+        .update({
+          file_url: JSON.stringify(updatedTaskPayload),
+          uploaded_at: now
+        })
+        .eq('id', existingTask.doc_id);
+
+      if (taskUpdErr) throw taskUpdErr;
+
+      // Notify assigned employee if deadline was modified/extended
+      if (
+        payload.deadline_changed &&
+        existingTask.employee_id &&
+        complianceConfig?.reminder_settings?.notify_on_deadline_change !== false
+      ) {
+        try {
+          await supabase.from('notifications').insert({
+            employee_id: existingTask.employee_id,
+            title: `📅 Compliance Deadline Updated — ${payload.client_name}`,
+            message: `Calendar deadline updated for "${payload.compliance_name}". Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.${payload.change_reason ? ` Reason: ${payload.change_reason}` : ''}`,
+            is_announcement: false,
+            created_at: now
+          });
+        } catch (ne) {
+          console.error('Failed to notify employee of deadline change:', ne);
+        }
+      }
+    }
+
+    // 2. Save or update the Compliance Calendar Entry document
+    const calendarDocPayload = {
+      id: calId,
+      compliance_name: payload.compliance_name,
+      client_name: payload.client_name,
+      category: payload.category,
+      subcategory: payload.subcategory,
+      financial_year: payload.financial_year,
+      assessment_year: payload.assessment_year,
+      statutory_due_date: payload.statutory_due_date,
+      statutory_date_source: payload.statutory_date_source || 'manual',
+      statutory_source_ref: payload.statutory_source_ref || '',
+      internal_target_date: payload.internal_target_date,
+      reviewing_lead: payload.reviewing_lead || leadUser?.name || 'Task Lead',
+      assigned_employee_id: payload.assigned_employee_id || '',
+      assigned_employee_name: assignedEmp?.full_name || payload.existingEntry?.assigned_employee_name || 'Unassigned',
+      assigned_employee_code: assignedEmp?.short_code || payload.existingEntry?.assigned_employee_code || '',
+      priority: payload.priority || 'High',
+      estimated_hours: payload.estimated_hours || '',
+      description: payload.description || '',
+      required_docs_checklist: payload.required_docs_checklist || [],
+      deadline_history: payload.deadline_history || [],
+      linked_task_id: linkedTaskId,
+      linked_task_doc_id: linkedTaskDocId,
+      created_by: payload.existingEntry?.created_by || payload.modifier_name,
+      created_at: payload.existingEntry?.created_at || now,
+      updated_by: payload.modifier_name,
+      updated_at: now
+    };
+
+    if (payload.existingEntry?.calendar_doc_id) {
+      const { error: calUpdErr } = await supabase
+        .from('employee_documents')
+        .update({
+          employee_id: anchorEmployeeId,
+          file_name: `TOSBS_Compliance_${calId}.json`,
+          file_url: JSON.stringify(calendarDocPayload),
+          uploaded_at: now
+        })
+        .eq('id', payload.existingEntry.calendar_doc_id);
+      if (calUpdErr) throw calUpdErr;
+    } else {
+      const { error: calInsErr } = await supabase
+        .from('employee_documents')
+        .insert([{
+          employee_id: anchorEmployeeId,
+          document_type: 'compliance_calendar_entry',
+          file_name: `TOSBS_Compliance_${calId}.json`,
+          file_url: JSON.stringify(calendarDocPayload),
+          uploaded_at: now
+        }]);
+      if (calInsErr) throw calInsErr;
+    }
+
+    await Promise.all([loadPerformanceData(), loadComplianceData()]);
+  };
+
+  const handleDeleteCalendarEntry = async (item) => {
+    if (!leadUser && !hrUser) return;
+    if (!item?.calendar_doc_id) return;
+    const msg = item.linked_task
+      ? `Delete calendar entry "${item.compliance_name}"? The linked employee task & any scorecard/delay history will remain preserved in My Tasks.`
+      : `Delete compliance calendar entry "${item.compliance_name}"?`;
+    if (!window.confirm(msg)) return;
+
+    try {
+      const { error } = await supabase
+        .from('employee_documents')
+        .delete()
+        .eq('id', item.calendar_doc_id);
+      if (error) throw error;
+      setComplianceEntries(prev => prev.filter(e => e.doc_id !== item.calendar_doc_id));
+    } catch (err) {
+      console.error('Error deleting compliance entry:', err);
+      alert('Failed to delete calendar entry: ' + err.message);
+    }
+  };
+
+  const handleSaveComplianceConfig = async (newConfig) => {
+    if (!leadUser && !hrUser) {
+      throw new Error('Unauthorized: Only admins or leads can change compliance configuration.');
+    }
+    const anchorEmployeeId = employees && employees.length > 0 ? employees[0].id : null;
+    if (!anchorEmployeeId) {
+      throw new Error('An employee profile is required in the database before saving configuration.');
+    }
+    const now = new Date().toISOString();
+
+    if (complianceConfig?.doc_id) {
+      const { error } = await supabase
+        .from('employee_documents')
+        .update({
+          file_url: JSON.stringify(newConfig),
+          uploaded_at: now
+        })
+        .eq('id', complianceConfig.doc_id);
+      if (error) throw error;
+      setComplianceConfig({ ...newConfig, doc_id: complianceConfig.doc_id });
+    } else {
+      const { data, error } = await supabase
+        .from('employee_documents')
+        .insert([{
+          employee_id: anchorEmployeeId,
+          document_type: 'compliance_config',
+          file_name: 'TOSBS_Compliance_Config.json',
+          file_url: JSON.stringify(newConfig),
+          uploaded_at: now
+        }])
+        .select();
+      if (error) throw error;
+      setComplianceConfig({ ...newConfig, doc_id: data?.[0]?.id || null });
+    }
+  };
+
+  const handleToggleEmployeeComplianceDoc = async (taskItem, docId) => {
+    if (!taskItem?.compliance?.required_docs_checklist) return;
+    try {
+      const now = new Date().toISOString();
+      const updatedChecklist = taskItem.compliance.required_docs_checklist.map(d =>
+        d.id === docId ? { ...d, received: !d.received, updated_at: now } : d
+      );
+      const updatedTask = {
+        ...taskItem,
+        compliance: {
+          ...taskItem.compliance,
+          required_docs_checklist: updatedChecklist
+        },
+        updated_at: now
+      };
+
+      if (taskItem.doc_id) {
+        const { error } = await supabase
+          .from('employee_documents')
+          .update({
+            file_url: JSON.stringify(updatedTask),
+            uploaded_at: now
+          })
+          .eq('id', taskItem.doc_id);
+        if (error) throw error;
+      }
+
+      setEmployeeTasks(prev => prev.map(t => t.id === taskItem.id ? updatedTask : t));
+      setPerformanceTasks(prev => prev.map(t => t.id === taskItem.id ? updatedTask : t));
+    } catch (err) {
+      console.error('Error toggling compliance document checklist:', err);
+      alert('Failed to update checklist: ' + err.message);
+    }
+  };
+
+  const handleRunComplianceReminderCheck = async ({ silent = false } = {}) => {
+    if (!leadUser && !hrUser) return;
+    try {
+      const merged = mergeCalendarAndTasks(complianceEntries, performanceTasks);
+      const todayStr = getTodayISTString();
+      const reminders = evaluateComplianceReminders(merged, complianceConfig?.reminder_settings, todayStr);
+
+      if (reminders.length === 0) {
+        if (!silent) alert('All compliance reminders are up to date (no new alerts due).');
+        return;
+      }
+
+      const now = new Date().toISOString();
+      let sentCount = 0;
+
+      for (const rem of reminders) {
+        try {
+          await supabase.from('notifications').insert({
+            employee_id: rem.employee_id,
+            title: rem.title,
+            message: rem.message,
+            is_announcement: false,
+            created_at: now
+          });
+
+          // Update deduplication reminder_log on task so it will not repeat indefinitely
+          const t = rem.task;
+          const prevLog = t.compliance?.reminder_log || { sent_keys: [], overdue_count: 0, last_overdue_date: null };
+          const updatedLog = {
+            sent_keys: [...(prevLog.sent_keys || []), rem.key],
+            overdue_count: rem.kind === 'overdue' ? (rem.overdueNum || Number(prevLog.overdue_count || 0) + 1) : (prevLog.overdue_count || 0),
+            last_overdue_date: rem.kind === 'overdue' ? todayStr : prevLog.last_overdue_date
+          };
+          const updatedTask = {
+            ...t,
+            compliance: {
+              ...(t.compliance || {}),
+              reminder_log: updatedLog
+            }
+          };
+
+          if (t.doc_id) {
+            await supabase
+              .from('employee_documents')
+              .update({
+                file_url: JSON.stringify(updatedTask),
+                uploaded_at: now
+              })
+              .eq('id', t.doc_id);
+          }
+
+          sentCount += 1;
+        } catch (err) {
+          console.error('Error dispatching reminder:', err);
+        }
+      }
+
+      await Promise.all([loadPerformanceData(), loadComplianceData()]);
+      if (!silent) {
+        alert(`Dispatched ${sentCount} compliance deadline reminder notification(s).`);
+      }
+    } catch (err) {
+      console.error('Reminder check failed:', err);
+      if (!silent) alert('Failed to run reminder check: ' + err.message);
     }
   };
 
@@ -4575,6 +5304,9 @@ const loadReimbursements = async (empId) => {
           performanceTasks={performanceTasks}
           performanceLoading={performanceLoading}
           employees={employees}
+          mergedComplianceItems={mergeCalendarAndTasks(complianceEntries, performanceTasks)}
+          complianceConfig={complianceConfig}
+          leadNotifications={leadNotifications}
           onOpenTaskModal={(task, mode) => {
             setSelectedPerformanceTask(task);
             setTaskModalMode(mode);
@@ -4585,10 +5317,23 @@ const loadReimbursements = async (empId) => {
             setScorecardModalMode(mode);
             setIsScorecardModalOpen(true);
           }}
+          onOpenDelayModal={(task) => {
+            setSelectedDelayTask(task);
+            setIsClientDelayModalOpen(true);
+          }}
+          onOpenCalendarModal={(entry = null, defaultDateStr = '') => {
+            setSelectedComplianceEntry(entry);
+            setCalendarDefaultDate(defaultDateStr || '');
+            setIsComplianceCalendarModalOpen(true);
+          }}
+          onOpenConfigModal={() => setIsComplianceConfigModalOpen(true)}
+          onDeleteCalendarEntry={handleDeleteCalendarEntry}
+          onRunReminderCheck={() => handleRunComplianceReminderCheck({ silent: false })}
           onUpdateTaskStatus={handleUpdateTaskStatus}
           onDeleteTask={handleDeleteTask}
           onRefreshTasks={() => {
             loadPerformanceData();
+            loadComplianceData();
             loadEmployees();
           }}
         />
@@ -4945,8 +5690,8 @@ const loadReimbursements = async (empId) => {
                   {[
                    { label: 'Present', val: hrAttendanceData.filter(r => r.status === 'present').length, color: 'var(--color-success)' },
                     { label: 'Absent', val: hrAttendanceData.filter(r => r.status === 'absent').length, color: 'var(--color-danger)' },
+                    { label: 'Holidays', val: hrAttendanceData.filter(r => r.status === 'holiday').length, color: 'var(--color-info)' },
                     { label: 'WFH', val: hrAttendanceData.filter(r => r.work_type === 'wfh').length, color: 'var(--color-pending)' },
-                    { label: 'WFH Today', val: hrAttendanceData.filter(r => r.work_type === 'wfh').length, color: '#c8922a' },
                     { label: 'Avg Hours', val: hrAttendanceData.filter(r => r.work_hours).length > 0 ? (hrAttendanceData.reduce((s, r) => s + (r.work_hours || 0), 0) / hrAttendanceData.filter(r => r.work_hours).length).toFixed(1) + 'h' : '—', color: 'var(--color-orange)' },
                   ].map((s, i) => (
                     <div key={i} className="glass-card" style={{ padding: '1.25rem' }}>
@@ -4955,6 +5700,35 @@ const loadReimbursements = async (empId) => {
                     </div>
                   ))}
                 </div>
+
+                {(() => {
+                  const matchedHol = (holidays || []).find(h => h.date === hrAttendanceDate || (h.recurring && h.date?.slice(5) === hrAttendanceDate?.slice(5)));
+                  if (!matchedHol) return null;
+                  return (
+                    <div style={{ marginBottom: '1rem', padding: '0.8rem 1rem', borderRadius: '10px', backgroundColor: matchedHol.is_paid !== false ? 'rgba(59,130,246,0.08)' : 'rgba(245,158,11,0.08)', border: `1px solid ${matchedHol.is_paid !== false ? 'rgba(59,130,246,0.25)' : 'rgba(245,158,11,0.25)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                      <span style={{ fontSize: '0.85rem', fontWeight: 700, color: matchedHol.is_paid !== false ? 'var(--color-info)' : 'var(--color-pending)' }}>
+                        🎉 {matchedHol.name} ({matchedHol.is_paid !== false ? 'Paid Holiday — Linked to Attendance' : 'Unpaid Holiday'})
+                      </span>
+                      {matchedHol.is_paid !== false && hrAttendanceData.filter(r => r.status === 'holiday').length === 0 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await syncPaidHolidayDatesToAttendance({ [hrAttendanceDate]: matchedHol.name });
+                              await loadHrAttendance();
+                            } catch (e) {
+                              alert('Failed to mark holiday attendance: ' + e.message);
+                            }
+                          }}
+                          className="btn btn-secondary"
+                          style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                        >
+                          Mark Holiday for Active Employees
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
                   <table className="custom-table">
@@ -5008,6 +5782,7 @@ const loadReimbursements = async (empId) => {
                                 {rec.status === 'present' && rec.work_type === 'office' && !rec.work_type?.includes('wfh') && !rec.work_type?.includes('tour') && <span className="badge badge-success">✓ Present</span>}
                                 {rec.status === 'absent' && <span className="badge badge-danger">✗ Absent</span>}
                                 {rec.status === 'holiday' && <span className="badge badge-info">🎉 Holiday</span>}
+                                {rec.status === 'holiday' && rec.wfh_reason && <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>{rec.wfh_reason}</span>}
                                 {rec.status === 'leave' && <span className="badge badge-pending">📋 Leave</span>}
                                 {rec.work_hours > 0 && <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>{rec.work_hours}h</span>}
                               </div>
@@ -6810,37 +7585,54 @@ const loadReimbursements = async (empId) => {
               <div>
                 <div className="glass-card" style={{ marginBottom: '1.5rem' }}>
                   <h3 style={{ fontSize: '1rem', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
-                    📅 Add Company Holiday / Festival
+                    📅 Add Company Holiday / Festival (Single Date or Date Range)
                   </h3>
-                  <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr 110px 130px auto', gap: '1rem', alignItems: 'flex-end' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '1rem', alignItems: 'flex-end' }}>
                     <div className="form-group" style={{ margin: 0 }}>
-                      <label className="form-label">Date</label>
+                      <label className="form-label">From Date</label>
                       <input
                         type="date"
                         className="form-input"
-                        value={newHoliday.date}
-                        onChange={(e) => setNewHoliday({ ...newHoliday, date: e.target.value })}
+                        value={newHoliday.from_date}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setNewHoliday(prev => ({
+                            ...prev,
+                            from_date: val,
+                            to_date: !prev.to_date || prev.to_date < val ? val : prev.to_date
+                          }));
+                        }}
                       />
                     </div>
                     <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label">To Date</label>
+                      <input
+                        type="date"
+                        className="form-input"
+                        min={newHoliday.from_date}
+                        value={newHoliday.to_date}
+                        onChange={(e) => setNewHoliday({ ...newHoliday, to_date: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group" style={{ margin: 0, gridColumn: 'span 2' }}>
                       <label className="form-label">Holiday Name</label>
                       <input
                         type="text"
                         className="form-input"
-                        placeholder="e.g. Maharashtra Day"
+                        placeholder="e.g. Diwali Break / Maharashtra Day"
                         value={newHoliday.name}
                         onChange={(e) => setNewHoliday({ ...newHoliday, name: e.target.value })}
                       />
                     </div>
                     <div className="form-group" style={{ margin: 0 }}>
-                      <label className="form-label">Paid</label>
+                      <label className="form-label">Paid Holiday</label>
                       <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', height: '38px', fontSize: '0.85rem' }}>
                         <input
                           type="checkbox"
                           checked={newHoliday.is_paid}
                           onChange={(e) => setNewHoliday({ ...newHoliday, is_paid: e.target.checked })}
                         />
-                        <span>Paid</span>
+                        <span>Paid (Mark Attendance)</span>
                       </label>
                     </div>
                     <div className="form-group" style={{ margin: 0 }}>
@@ -6854,18 +7646,37 @@ const loadReimbursements = async (empId) => {
                         <span>Yearly</span>
                       </label>
                     </div>
-                    <button onClick={handleAddHoliday} className="btn btn-primary" style={{ height: '38px', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                      <Plus size={16} /> Add Holiday
+                    <button
+                      onClick={handleAddHoliday}
+                      disabled={holidaySyncing}
+                      className="btn btn-primary"
+                      style={{ height: '38px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                    >
+                      <Plus size={16} /> {holidaySyncing ? 'Saving...' : 'Add Holiday'}
                     </button>
                   </div>
+                  <p style={{ margin: '0.85rem 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                    When <strong>Paid</strong> is checked, attendance is automatically marked as <strong>Holiday</strong> across the selected date range for all active employees (existing Present/Worked records are preserved).
+                  </p>
                 </div>
 
                 <div className="glass-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                     <h3 style={{ fontSize: '1rem', margin: 0 }}>Official Company Holidays ({holidays.length})</h3>
-                    <button onClick={loadHolidays} className="btn btn-secondary" style={{ fontSize: '0.75rem', padding: '0.3rem 0.6rem' }}>
-                      Refresh
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={handleSyncAllPaidHolidaysToAttendance}
+                        disabled={holidaySyncing}
+                        className="btn btn-primary"
+                        style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem' }}
+                      >
+                        🔄 {holidaySyncing ? 'Syncing...' : 'Sync Paid Holidays to Attendance'}
+                      </button>
+                      <button onClick={loadHolidays} className="btn btn-secondary" style={{ fontSize: '0.75rem', padding: '0.35rem 0.7rem' }}>
+                        Refresh
+                      </button>
+                    </div>
                   </div>
                   <table className="custom-table">
                     <thead>
@@ -8730,6 +9541,13 @@ const loadReimbursements = async (empId) => {
                               ) : (<><p style={{ margin: '0 0 0.5rem', fontSize: '0.72rem', color: 'var(--color-text-muted)', fontWeight: 700, textTransform: 'uppercase' }}>Not Checked Out</p><p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>Check out when you leave</p></>)}
                             </div>
                           </div>
+                        ) : todayAttendance && todayAttendance.status === 'holiday' ? (
+                          <div style={{ padding: '1rem', backgroundColor: 'rgba(59,130,246,0.08)', borderRadius: '10px', border: '1px solid rgba(59,130,246,0.25)' }}>
+                            <p style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--color-info)' }}>🎉 Paid Holiday Today</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+                              {todayAttendance.wfh_reason || 'Marked as a paid company holiday.'}
+                            </p>
+                          </div>
                         ) : todayAttendance && todayAttendance.status === 'leave' ? (
                           <div style={{ padding: '1rem', backgroundColor: 'rgba(59,130,246,0.08)', borderRadius: '10px', border: '1px solid rgba(59,130,246,0.2)' }}>
                             <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-info)' }}>🏖️ On Leave Today</p>
@@ -8739,6 +9557,11 @@ const loadReimbursements = async (empId) => {
                           <div style={{ padding: '1rem', backgroundColor: 'rgba(239,68,68,0.08)', borderRadius: '10px', border: '1px solid rgba(239,68,68,0.2)' }}>
                             <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 600, color: 'var(--color-danger)' }}>Marked as Absent</p>
                             <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>You haven't checked in yet today. Use the button below to check in.</p>
+                          </div>
+                        ) : isDateHoliday(istDate(), holidays) ? (
+                          <div style={{ padding: '1rem', backgroundColor: 'rgba(59,130,246,0.08)', borderRadius: '10px', border: '1px solid rgba(59,130,246,0.25)' }}>
+                            <p style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: 'var(--color-info)' }}>🎉 Paid Company Holiday Today</p>
+                            <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>Today is configured as a paid company holiday.</p>
                           </div>
                         ) : <p style={{ color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>No attendance marked today.</p>}
                       </>
@@ -9837,6 +10660,7 @@ const loadReimbursements = async (empId) => {
               const myTasks = employeeTasks;
               const totalAssigned = myTasks.length;
               const inProgress = myTasks.filter(t => t.status === 'in_progress').length;
+              const blockedClientDocs = myTasks.filter(t => t.status === 'waiting_client_docs').length;
               const submitted = myTasks.filter(t => t.status === 'submitted').length;
               const completedWithScorecard = myTasks.filter(t => t.status === 'completed' && t.scorecard).length;
 
@@ -9844,6 +10668,19 @@ const loadReimbursements = async (empId) => {
               const myAvgScore = evaluatedList.length > 0
                 ? Math.round(evaluatedList.reduce((acc, t) => acc + Number(t.scorecard.percentage || 0), 0) / evaluatedList.length)
                 : 0;
+
+              const todayISTStr = getTodayISTString();
+              const myComplianceTasks = myTasks
+                .filter(t => t.is_compliance || t.compliance)
+                .map(t => ({ task: t, eff: getEffectiveDeadlineStatus(t, todayISTStr) }))
+                .sort((a, b) => {
+                  const da = a.task.compliance?.statutory_due_date || a.task.compliance?.internal_target_date || a.task.due_date || '9999-12-31';
+                  const db = b.task.compliance?.statutory_due_date || b.task.compliance?.internal_target_date || b.task.due_date || '9999-12-31';
+                  return da.localeCompare(db);
+                });
+              const activeComplianceCount = myComplianceTasks.filter(x => !x.eff.isCompleted).length;
+              const overdueComplianceCount = myComplianceTasks.filter(x => x.eff.isOverdue).length;
+              const dueSoonComplianceCount = myComplianceTasks.filter(x => !x.eff.isOverdue && x.eff.isDueWithin15).length;
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -9898,6 +10735,18 @@ const loadReimbursements = async (empId) => {
                       <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#f59e0b' }}>{inProgress}</h3>
                     </div>
 
+                    <div className="glass-card" style={{
+                      padding: '1.25rem',
+                      border: blockedClientDocs > 0 ? '1px solid rgba(245,158,11,0.5)' : undefined,
+                      backgroundColor: blockedClientDocs > 0 ? 'rgba(245,158,11,0.08)' : undefined
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <p style={{ margin: 0, fontSize: '0.75rem', color: blockedClientDocs > 0 ? '#fde68a' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: blockedClientDocs > 0 ? 700 : 500 }}>Client Delayed</p>
+                        {blockedClientDocs > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />}
+                      </div>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#f59e0b' }}>{blockedClientDocs}</h3>
+                    </div>
+
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
                       <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Submitted</p>
                       <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#a78bfa' }}>{submitted}</h3>
@@ -9915,6 +10764,89 @@ const loadReimbursements = async (empId) => {
                       </h3>
                     </div>
                   </div>
+
+                  {/* Employee Upcoming Compliance Deadlines Panel */}
+                  {myComplianceTasks.length > 0 && (
+                    <div style={{
+                      padding: '1.25rem',
+                      backgroundColor: '#0f172a',
+                      color: '#f8fafc',
+                      borderRadius: '14px',
+                      border: overdueComplianceCount > 0 ? '1.5px solid rgba(239,68,68,0.5)' : '1px solid rgba(59,130,246,0.35)'
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                        <div>
+                          <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: '#60a5fa', letterSpacing: '0.6px' }}>
+                            ⚖️ Statutory & Internal Compliance Deadlines
+                          </div>
+                          <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800, color: '#fff' }}>
+                            Your Assigned Compliance Filings ({activeComplianceCount} active)
+                          </h3>
+                        </div>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.75rem' }}>
+                          {overdueComplianceCount > 0 && (
+                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: 'rgba(239,68,68,0.2)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.4)' }}>
+                              🚨 {overdueComplianceCount} Overdue
+                            </span>
+                          )}
+                          {dueSoonComplianceCount > 0 && (
+                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.4)' }}>
+                              ⚡ {dueSoonComplianceCount} Due Soon (≤15d)
+                            </span>
+                          )}
+                          <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 600, backgroundColor: 'rgba(255,255,255,0.06)', color: '#94a3b8' }}>
+                            🔒 Statutory dates managed by Lead/HR
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '0.75rem' }}>
+                        {myComplianceTasks.filter(x => !x.eff.isCompleted).slice(0, 6).map(({ task: ct, eff }) => {
+                          const comp = ct.compliance || {};
+                          const docs = comp.required_docs_checklist || [];
+                          const docsDone = docs.filter(d => d.received).length;
+                          return (
+                            <div key={`comp-ov-${ct.id}`} style={{
+                              padding: '0.85rem',
+                              backgroundColor: '#131d33',
+                              borderRadius: '10px',
+                              border: eff.isOverdue ? '1px solid rgba(239,68,68,0.5)' : eff.isDueWithin7 ? '1px solid rgba(245,158,11,0.5)' : '1px solid rgba(255,255,255,0.08)'
+                            }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#93c5fd' }}>
+                                  {comp.category || ct.category}{comp.subcategory ? ` • ${comp.subcategory}` : ''}
+                                </span>
+                                {eff.isOverdue ? (
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(239,68,68,0.2)', color: '#fca5a5' }}>
+                                    🚨 OVERDUE
+                                  </span>
+                                ) : eff.isDueWithin7 ? (
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>
+                                    ⚡ DUE SOON
+                                  </span>
+                                ) : eff.isDueWithin15 ? (
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                                    🕒 ≤15 DAYS
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#fff', marginBottom: '2px' }}>{ct.title}</div>
+                              <div style={{ fontSize: '0.76rem', color: '#fbbf24', marginBottom: '6px' }}>Client: <strong>{comp.client_name || 'Client'}</strong></div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', color: '#cbd5e1', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '6px' }}>
+                                <span>⚖️ Stat: <strong style={{ color: eff.isStatutoryOverdue ? '#f87171' : '#fbbf24' }}>{formatDisplayDate(comp.statutory_due_date)}</strong></span>
+                                <span>🎯 Int: <strong style={{ color: eff.isInternalOverdue ? '#f87171' : '#7dd3fc' }}>{formatDisplayDate(comp.internal_target_date || ct.due_date)}</strong></span>
+                              </div>
+                              {docs.length > 0 && (
+                                <div style={{ marginTop: '4px', fontSize: '0.72rem', color: '#94a3b8' }}>
+                                  Checklist: {docsDone}/{docs.length} required docs received
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Tasks List */}
                   {employeePerformanceLoading ? (
@@ -9939,6 +10871,7 @@ const loadReimbursements = async (empId) => {
                         const isCompleted = task.status === 'completed';
                         const isInProgress = task.status === 'in_progress';
                         const isAssigned = task.status === 'assigned';
+                        const isBlocked = task.status === 'waiting_client_docs';
 
                         const prio = (task.priority || 'medium').toLowerCase();
                         const prioBadge = prio === 'urgent'
@@ -9949,7 +10882,7 @@ const loadReimbursements = async (empId) => {
                           ? { label: '☕ Low', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' }
                           : { label: '🔹 Medium', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)' };
 
-                        const isOverdue = task.due_date && new Date(task.due_date) < new Date() && !isCompleted;
+                        const isOverdue = task.due_date && new Date(task.due_date) < new Date() && !isCompleted && !isBlocked;
 
                         return (
                           <div
@@ -9957,7 +10890,9 @@ const loadReimbursements = async (empId) => {
                             className="glass-card"
                             style={{
                               padding: '1.35rem',
-                              border: isCompleted
+                              border: isBlocked
+                                ? '1.5px solid rgba(245,158,11,0.45)'
+                                : isCompleted
                                 ? '1px solid rgba(16,185,129,0.35)'
                                 : isSubmitted
                                 ? '1.5px solid rgba(139,92,246,0.4)'
@@ -9993,18 +10928,59 @@ const loadReimbursements = async (empId) => {
                                     {task.category || 'General'}
                                   </span>
 
+                                  {(task.is_compliance || task.compliance) && (
+                                    <span style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '6px',
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      backgroundColor: 'rgba(59,130,246,0.16)',
+                                      color: '#2563eb',
+                                      border: '1px solid rgba(59,130,246,0.35)'
+                                    }}>
+                                      ⚖️ Compliance{task.compliance?.client_name ? ` • ${task.compliance.client_name}` : ''}
+                                    </span>
+                                  )}
+
                                   <span style={{
                                     padding: '2px 8px',
                                     borderRadius: '6px',
                                     fontSize: '0.72rem',
                                     fontWeight: 700,
-                                    backgroundColor: isCompleted ? 'rgba(16,185,129,0.15)' : isSubmitted ? 'rgba(139,92,246,0.18)' : isInProgress ? 'rgba(245,158,11,0.15)' : 'rgba(56,189,248,0.15)',
-                                    color: isCompleted ? '#10b981' : isSubmitted ? '#a78bfa' : isInProgress ? '#f59e0b' : '#38bdf8'
+                                    backgroundColor: isBlocked
+                                      ? 'rgba(245,158,11,0.2)'
+                                      : isCompleted
+                                      ? 'rgba(16,185,129,0.15)'
+                                      : isSubmitted
+                                      ? 'rgba(139,92,246,0.18)'
+                                      : isInProgress
+                                      ? 'rgba(245,158,11,0.15)'
+                                      : 'rgba(56,189,248,0.15)',
+                                    color: isBlocked
+                                      ? '#f59e0b'
+                                      : isCompleted
+                                      ? '#10b981'
+                                      : isSubmitted
+                                      ? '#a78bfa'
+                                      : isInProgress
+                                      ? '#f59e0b'
+                                      : '#38bdf8'
                                   }}>
-                                    {isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted • Under Review' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
+                                    {isBlocked ? '⏳ Blocked (Client Docs)' : isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted • Under Review' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
                                   </span>
 
-                                  {isOverdue && (
+                                  {isBlocked ? (
+                                    <span style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '6px',
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      backgroundColor: 'rgba(245,158,11,0.15)',
+                                      color: '#fde68a'
+                                    }}>
+                                      ⏳ SLA Paused (Client Delay)
+                                    </span>
+                                  ) : isOverdue ? (
                                     <span style={{
                                       padding: '2px 8px',
                                       borderRadius: '6px',
@@ -10015,7 +10991,7 @@ const loadReimbursements = async (empId) => {
                                     }}>
                                       ⚠️ Overdue
                                     </span>
-                                  )}
+                                  ) : null}
                                 </div>
 
                                 <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 6px', color: '#fff' }}>
@@ -10050,6 +11026,179 @@ const loadReimbursements = async (empId) => {
                                 )}
                               </div>
                             </div>
+
+                            {/* Compliance Deadlines & Required Documents Checklist (Read-Only Statutory Dates) */}
+                            {(task.is_compliance || task.compliance) && (() => {
+                              const comp = task.compliance || {};
+                              const cEff = getEffectiveDeadlineStatus(task, todayISTStr);
+                              const reqDocs = Array.isArray(comp.required_docs_checklist) ? comp.required_docs_checklist : [];
+                              return (
+                                <div style={{
+                                  padding: '12px 14px',
+                                  backgroundColor: '#0f172a',
+                                  color: '#f8fafc',
+                                  borderRadius: '10px',
+                                  border: cEff.isOverdue ? '1px solid rgba(239,68,68,0.45)' : '1px solid rgba(59,130,246,0.3)',
+                                  fontSize: '0.82rem'
+                                }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                      <span style={{ fontWeight: 800, color: '#60a5fa', fontSize: '0.74rem', textTransform: 'uppercase' }}>
+                                        ⚖️ Compliance Details
+                                      </span>
+                                      <span style={{ color: '#fbbf24', fontWeight: 700 }}>Client: {comp.client_name || 'Client'}</span>
+                                      {comp.subcategory && <span style={{ color: '#cbd5e1' }}>• {comp.subcategory}</span>}
+                                      {comp.financial_year && (
+                                        <span style={{ color: '#94a3b8' }}>
+                                          ({comp.financial_year}{comp.assessment_year && comp.assessment_year !== 'N/A' ? ` / ${comp.assessment_year}` : ''})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                      🔒 Statutory deadline locked (Lead/HR managed)
+                                    </span>
+                                  </div>
+
+                                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.65rem', marginBottom: reqDocs.length > 0 ? '8px' : 0 }}>
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(245,158,11,0.25)' }}>
+                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#fbbf24', textTransform: 'uppercase' }}>
+                                        ⚖️ Statutory Deadline
+                                      </div>
+                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isStatutoryOverdue ? '#f87171' : '#fff', marginTop: '2px' }}>
+                                        {formatDisplayDate(comp.statutory_due_date)}
+                                      </div>
+                                      <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                        {cEff.daysToStatutory === null
+                                          ? 'Not specified'
+                                          : cEff.daysToStatutory < 0
+                                          ? `Overdue by ${Math.abs(cEff.daysToStatutory)} day(s)`
+                                          : cEff.daysToStatutory === 0
+                                          ? 'Due Today'
+                                          : `${cEff.daysToStatutory} day(s) remaining`}
+                                      </div>
+                                    </div>
+
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.25)' }}>
+                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#7dd3fc', textTransform: 'uppercase' }}>
+                                        🎯 Internal Target Date
+                                      </div>
+                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isInternalOverdue ? '#f87171' : '#fff', marginTop: '2px' }}>
+                                        {formatDisplayDate(comp.internal_target_date || task.due_date)}
+                                      </div>
+                                      <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                        {isBlocked
+                                          ? 'SLA Paused (Waiting Client Docs)'
+                                          : cEff.daysToInternal === null
+                                          ? 'Not specified'
+                                          : cEff.daysToInternal < 0
+                                          ? `Overdue by ${Math.abs(cEff.daysToInternal)} day(s)`
+                                          : cEff.daysToInternal === 0
+                                          ? 'Due Today'
+                                          : `${cEff.daysToInternal} day(s) remaining`}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  {reqDocs.length > 0 && (
+                                    <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#cbd5e1', textTransform: 'uppercase', marginBottom: '6px' }}>
+                                        Required Client Documents Checklist ({reqDocs.filter(d => d.received).length}/{reqDocs.length})
+                                      </div>
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                        {reqDocs.map((doc) => (
+                                          <button
+                                            key={doc.id}
+                                            type="button"
+                                            disabled={isCompleted}
+                                            onClick={() => handleToggleEmployeeComplianceDoc(task, doc.id)}
+                                            style={{
+                                              padding: '4px 10px',
+                                              borderRadius: '6px',
+                                              fontSize: '0.74rem',
+                                              fontWeight: 600,
+                                              cursor: isCompleted ? 'default' : 'pointer',
+                                              backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.07)',
+                                              color: doc.received ? '#34d399' : '#e2e8f0',
+                                              border: `1px solid ${doc.received ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.16)'}`
+                                            }}
+                                          >
+                                            {doc.received ? '✓ ' : '☐ '}{doc.name}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
+                            {/* Client Document Delay Active Banner */}
+                            {(isBlocked || task.client_delay?.is_delayed) && (
+                              <div style={{
+                                padding: '12px 14px',
+                                backgroundColor: 'rgba(245,158,11,0.08)',
+                                borderRadius: '8px',
+                                border: '1px solid rgba(245,158,11,0.35)',
+                                fontSize: '0.82rem'
+                              }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <span style={{ fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', fontSize: '0.74rem' }}>
+                                      ⏳ Client Document Delay Active
+                                    </span>
+                                    {task.client_delay?.current_delay?.reported_at && (
+                                      <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>
+                                        Paused since {new Date(task.client_delay.current_delay.reported_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDelayTask(task);
+                                      setIsClientDelayModalOpen(true);
+                                    }}
+                                    className="btn btn-secondary"
+                                    style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#fde68a', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                  >
+                                    📋 Manage Delay / Mark Docs Received
+                                  </button>
+                                </div>
+
+                                {task.client_delay?.current_delay?.description && (
+                                  <p style={{ margin: '0 0 6px', color: '#fef3c7', fontSize: '0.82rem', lineHeight: 1.5 }}>
+                                    <strong>Pending:</strong> {task.client_delay.current_delay.description}
+                                  </p>
+                                )}
+
+                                {task.client_delay?.current_delay?.missing_docs?.length > 0 && (
+                                  <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(245,158,11,0.2)' }}>
+                                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fde68a', textTransform: 'uppercase' }}>Missing Documents:</span>
+                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                                      {task.client_delay.current_delay.missing_docs.map((doc, idx) => (
+                                        <span key={idx} style={{
+                                          padding: '2px 8px',
+                                          borderRadius: '4px',
+                                          fontSize: '0.72rem',
+                                          fontWeight: 600,
+                                          backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)',
+                                          color: doc.received ? '#10b981' : '#fca5a5',
+                                          border: `1px solid ${doc.received ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`
+                                        }}>
+                                          {doc.received ? '✓ ' : '✗ '}{doc.name}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {task.client_delay?.current_delay?.follow_ups?.length > 0 && (
+                                  <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#fde68a' }}>
+                                    <strong>Latest Follow-up:</strong> ({task.client_delay.current_delay.follow_ups.slice(-1)[0].method} on {task.client_delay.current_delay.follow_ups.slice(-1)[0].date}): {task.client_delay.current_delay.follow_ups.slice(-1)[0].remarks}
+                                  </div>
+                                )}
+                              </div>
+                            )}
 
                             {/* If Employee Submitted */}
                             {task.submission_notes && (
@@ -10132,7 +11281,7 @@ const loadReimbursements = async (empId) => {
 
                             {/* Actions for Active / In-progress tasks */}
                             {!isCompleted && (
-                              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
                                 {isAssigned && (
                                   <button
                                     type="button"
@@ -10141,6 +11290,33 @@ const loadReimbursements = async (empId) => {
                                     style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px' }}
                                   >
                                     <Clock size={14} /> Start Task
+                                  </button>
+                                )}
+
+                                {/* Waiting for Client Documents Button */}
+                                {!isBlocked ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDelayTask(task);
+                                      setIsClientDelayModalOpen(true);
+                                    }}
+                                    className="btn btn-secondary"
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(245,158,11,0.5)', color: '#f59e0b' }}
+                                  >
+                                    <Clock size={14} /> Waiting for Client Docs
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedDelayTask(task);
+                                      setIsClientDelayModalOpen(true);
+                                    }}
+                                    className="btn btn-secondary"
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#f59e0b', color: '#fde68a' }}
+                                  >
+                                    <Clock size={14} /> Manage Delay & Follow-ups
                                   </button>
                                 )}
 
@@ -10288,6 +11464,7 @@ const loadReimbursements = async (empId) => {
           currentUser={leadUser || hrUser || activeEmployee}
           onTaskSaved={(savedTask) => {
             loadPerformanceData();
+            if (leadUser || hrUser) loadComplianceData();
             if (activeEmployee) {
               loadEmployeePerformanceData(activeEmployee.id);
             }
@@ -10305,10 +11482,54 @@ const loadReimbursements = async (empId) => {
           currentUser={leadUser || hrUser}
           onScorecardSaved={(updatedTask) => {
             loadPerformanceData();
+            if (leadUser || hrUser) loadComplianceData();
             if (activeEmployee) {
               loadEmployeePerformanceData(activeEmployee.id);
             }
           }}
+        />
+      )}
+
+      {/* CLIENT DOCUMENT DELAY MODAL */}
+      {isClientDelayModalOpen && selectedDelayTask && (
+        <ClientDelayModal
+          isOpen={isClientDelayModalOpen}
+          onClose={() => {
+            setIsClientDelayModalOpen(false);
+            setSelectedDelayTask(null);
+          }}
+          task={selectedDelayTask}
+          currentUser={activeEmployee || leadUser || hrUser}
+          isLead={Boolean(leadUser || hrUser)}
+          onSaveDelay={handleSaveClientDelay}
+        />
+      )}
+
+      {/* COMPLIANCE CALENDAR ENTRY MODAL (LEAD / HR ONLY) */}
+      {(leadUser || hrUser) && isComplianceCalendarModalOpen && (
+        <ComplianceCalendarModal
+          isOpen={isComplianceCalendarModalOpen}
+          onClose={() => {
+            setIsComplianceCalendarModalOpen(false);
+            setSelectedComplianceEntry(null);
+            setCalendarDefaultDate('');
+          }}
+          entry={selectedComplianceEntry}
+          defaultDate={calendarDefaultDate}
+          employees={employees}
+          categories={complianceConfig?.categories || DEFAULT_COMPLIANCE_CATEGORIES}
+          currentUser={leadUser || hrUser}
+          onSaveComplianceEntry={handleSaveComplianceEntry}
+        />
+      )}
+
+      {/* COMPLIANCE CONFIGURATION MODAL (LEAD / HR ONLY) */}
+      {(leadUser || hrUser) && isComplianceConfigModalOpen && (
+        <ComplianceConfigModal
+          isOpen={isComplianceConfigModalOpen}
+          onClose={() => setIsComplianceConfigModalOpen(false)}
+          config={complianceConfig}
+          onSaveConfig={handleSaveComplianceConfig}
         />
       )}
     </div>

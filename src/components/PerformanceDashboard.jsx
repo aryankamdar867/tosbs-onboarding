@@ -2,8 +2,15 @@ import React, { useState } from 'react';
 import {
   Users, CheckSquare, Clock, FileText, CheckCircle2,
   Star, Plus, Search, Eye, Edit3, Trash2, LogOut,
-  Target, Award, TrendingUp, Filter, RefreshCw, Send, AlertCircle
+  Target, Award, TrendingUp, Filter, RefreshCw, Send, AlertCircle,
+  Calendar, Bell
 } from 'lucide-react';
+import ComplianceCalendarView from './ComplianceCalendarView';
+import {
+  getEffectiveDeadlineStatus,
+  formatDisplayDate,
+  getTodayISTString
+} from '../utils/complianceHelpers';
 
 export const PerformanceDashboard = ({
   leadUser,
@@ -11,13 +18,22 @@ export const PerformanceDashboard = ({
   performanceTasks = [],
   performanceLoading = false,
   employees = [],
+  mergedComplianceItems = [],
+  complianceConfig = null,
+  leadNotifications = [],
   onOpenTaskModal,
   onOpenScorecardModal,
+  onOpenDelayModal,
+  onOpenCalendarModal = () => {},
+  onOpenConfigModal = () => {},
+  onDeleteCalendarEntry = () => {},
+  onRunReminderCheck = () => {},
   onUpdateTaskStatus,
   onDeleteTask,
   onRefreshTasks
 }) => {
-  const [activeTab, setActiveTab] = useState('my_tasks'); // 'my_tasks' | 'awaiting_review' | 'all_tasks' | 'scorecards'
+  const [activeTab, setActiveTab] = useState('my_tasks'); // 'my_tasks' | 'awaiting_review' | 'blocked_client_docs' | 'compliance_calendar' | 'all_tasks' | 'scorecards'
+  const [showAlertsPanel, setShowAlertsPanel] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -40,6 +56,9 @@ export const PerformanceDashboard = ({
       if (!isMyTask(t)) return false;
     } else if (activeTab === 'awaiting_review') {
       if (t.status !== 'submitted') return false;
+      if (leadUser?.id !== 'hr' && !isMyTask(t)) return false;
+    } else if (activeTab === 'blocked_client_docs') {
+      if (t.status !== 'waiting_client_docs') return false;
       if (leadUser?.id !== 'hr' && !isMyTask(t)) return false;
     } else if (activeTab === 'scorecards') {
       if (!t.scorecard) return false;
@@ -76,6 +95,7 @@ export const PerformanceDashboard = ({
   const myTasksCount = myTasksList.length;
   const myAwaitingCount = myTasksList.filter(t => t.status === 'submitted').length;
   const myInProgCount = myTasksList.filter(t => t.status === 'in_progress').length;
+  const myBlockedCount = myTasksList.filter(t => t.status === 'waiting_client_docs').length;
   const myCompletedCount = myTasksList.filter(t => t.status === 'completed' && t.scorecard).length;
 
   const myEvaluatedList = myTasksList.filter(t => t.scorecard && t.scorecard.percentage != null);
@@ -84,6 +104,33 @@ export const PerformanceDashboard = ({
     : 0;
 
   const allScorecardsList = performanceTasks.filter(t => t.scorecard);
+
+  // Compliance summary counters scoped to current lead (or firm-wide for HR)
+  const todayStr = getTodayISTString();
+  const scopedCompliance = mergedComplianceItems.filter((item) => {
+    if (!leadUser || leadUser.id === 'hr') return true;
+    const rev = (item.reviewing_lead || '').toLowerCase();
+    const myN = (leadUser.name || '').toLowerCase();
+    return rev.includes(myN) || (item.created_by || '').toLowerCase().includes(myN);
+  });
+  const compStats = scopedCompliance.reduce(
+    (acc, item) => {
+      const eff = getEffectiveDeadlineStatus(item, todayStr);
+      if (eff.isCompleted) {
+        acc.completed += 1;
+      } else {
+        acc.active += 1;
+        if (eff.isOverdue) acc.overdue += 1;
+        if (eff.isDueWithin7) acc.due7 += 1;
+        if (eff.isDueWithin15) acc.due15 += 1;
+        if (eff.isAwaitingReview) acc.awaitingReview += 1;
+      }
+      const cat = item.category || 'Other Compliance';
+      acc.byCat[cat] = (acc.byCat[cat] || 0) + 1;
+      return acc;
+    },
+    { active: 0, overdue: 0, due7: 0, due15: 0, completed: 0, awaitingReview: 0, byCat: {} }
+  );
 
   return (
     <div style={{ display: 'flex', width: '100%', minHeight: '100vh', backgroundColor: '#070b14', color: '#f8fafc' }}>
@@ -211,6 +258,71 @@ export const PerformanceDashboard = ({
           </button>
 
           <button
+            onClick={() => setActiveTab('blocked_client_docs')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              width: '100%',
+              padding: '0.75rem 1rem',
+              borderRadius: '8px',
+              fontWeight: activeTab === 'blocked_client_docs' ? 700 : 500,
+              fontSize: '0.88rem',
+              textAlign: 'left',
+              border: 'none',
+              cursor: 'pointer',
+              backgroundColor: activeTab === 'blocked_client_docs' ? 'rgba(245,158,11,0.18)' : 'transparent',
+              color: activeTab === 'blocked_client_docs' ? '#f59e0b' : '#94a3b8',
+              borderLeft: activeTab === 'blocked_client_docs' ? '3px solid #f59e0b' : '3px solid transparent',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Clock size={18} />
+            <span style={{ flex: 1 }}>Blocked by Client</span>
+            {myBlockedCount > 0 && (
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#f59e0b', color: '#000' }}>
+                {myBlockedCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('compliance_calendar')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              width: '100%',
+              padding: '0.75rem 1rem',
+              borderRadius: '8px',
+              fontWeight: activeTab === 'compliance_calendar' ? 700 : 500,
+              fontSize: '0.88rem',
+              textAlign: 'left',
+              border: 'none',
+              cursor: 'pointer',
+              backgroundColor: activeTab === 'compliance_calendar' ? 'rgba(59,130,246,0.18)' : 'transparent',
+              color: activeTab === 'compliance_calendar' ? '#60a5fa' : '#94a3b8',
+              borderLeft: activeTab === 'compliance_calendar' ? '3px solid #60a5fa' : '3px solid transparent',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Calendar size={18} />
+            <span style={{ flex: 1 }}>Compliance Calendar</span>
+            {(compStats.overdue > 0 || compStats.due7 > 0) && (
+              <span style={{
+                fontSize: '0.7rem',
+                fontWeight: 800,
+                padding: '2px 7px',
+                borderRadius: '10px',
+                backgroundColor: compStats.overdue > 0 ? '#ef4444' : '#f59e0b',
+                color: compStats.overdue > 0 ? '#fff' : '#000'
+              }}>
+                {compStats.overdue > 0 ? `${compStats.overdue} Due!` : compStats.due7}
+              </span>
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('all_tasks')}
             style={{
               display: 'flex',
@@ -316,18 +428,39 @@ export const PerformanceDashboard = ({
               </span>
             </div>
             <h1 style={{ fontSize: '1.9rem', fontWeight: 800, margin: '0 0 4px', color: '#fff' }}>
-              {activeTab === 'my_tasks' ? `Tasks Assigned by ${leadUser?.name}` : activeTab === 'awaiting_review' ? 'Deliverables Awaiting Scorecard Evaluation' : activeTab === 'scorecards' ? 'Official Task Scorecards Archive' : 'All Company Tasks & Deliverables'}
+              {activeTab === 'my_tasks'
+                ? `Tasks Assigned by ${leadUser?.name}`
+                : activeTab === 'awaiting_review'
+                ? 'Deliverables Awaiting Scorecard Evaluation'
+                : activeTab === 'blocked_client_docs'
+                ? 'Deliverables Blocked on Client Documents'
+                : activeTab === 'compliance_calendar'
+                ? 'Statutory & Compliance Calendar'
+                : activeTab === 'scorecards'
+                ? 'Official Task Scorecards Archive'
+                : 'All Company Tasks & Deliverables'}
             </h1>
             <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--color-text-secondary)' }}>
-              Assign tasks, monitor employee progress, evaluate completion, and generate official scorecards.
+              {activeTab === 'compliance_calendar'
+                ? 'Manage GST, Income Tax, TDS & Audit statutory deadlines, internal targets, and compliance tasks.'
+                : 'Assign tasks, monitor employee progress, evaluate completion, and generate official scorecards.'}
             </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', position: 'relative' }}>
+            <button
+              type="button"
+              onClick={() => setShowAlertsPanel(prev => !prev)}
+              className="btn btn-secondary"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 0.9rem', color: '#e2e8f0', borderColor: 'rgba(255,255,255,0.2)' }}
+            >
+              <Bell size={15} color={leadNotifications.length > 0 ? '#fbbf24' : '#94a3b8'} />
+              Alerts ({leadNotifications.length})
+            </button>
             <button
               onClick={onRefreshTasks}
               className="btn btn-secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 1rem' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 1rem', color: '#e2e8f0', borderColor: 'rgba(255,255,255,0.2)' }}
             >
               <RefreshCw size={15} /> Refresh
             </button>
@@ -338,7 +471,123 @@ export const PerformanceDashboard = ({
             >
               <Plus size={16} /> Assign Task
             </button>
+
+            {/* Lead Alerts Drawer */}
+            {showAlertsPanel && (
+              <div style={{
+                position: 'absolute',
+                top: '115%',
+                right: 0,
+                width: '380px',
+                maxWidth: '90vw',
+                maxHeight: '420px',
+                overflowY: 'auto',
+                backgroundColor: '#0f172a',
+                border: '1px solid rgba(200,146,42,0.4)',
+                borderRadius: '12px',
+                padding: '1rem',
+                zIndex: 500,
+                boxShadow: '0 20px 40px rgba(0,0,0,0.6)'
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+                  <strong style={{ fontSize: '0.88rem', color: '#fff' }}>Compliance & Task Notifications</strong>
+                  <button
+                    type="button"
+                    onClick={onRunReminderCheck}
+                    style={{ padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(200,146,42,0.2)', border: '1px solid rgba(200,146,42,0.4)', color: '#fbbf24', borderRadius: '6px', cursor: 'pointer' }}
+                  >
+                    Run Reminder Check
+                  </button>
+                </div>
+                {leadNotifications.length === 0 ? (
+                  <p style={{ margin: '1rem 0', fontSize: '0.8rem', color: '#94a3b8', textAlign: 'center' }}>
+                    No recent notifications. Click "Run Reminder Check" to check due deadlines.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {leadNotifications.slice(0, 15).map((n, i) => (
+                      <div key={n.id || i} style={{ padding: '0.65rem 0.75rem', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.78rem' }}>
+                        <div style={{ fontWeight: 700, color: '#fff', marginBottom: '2px' }}>{n.title}</div>
+                        <div style={{ color: '#cbd5e1', lineHeight: 1.4 }}>{String(n.message || '').replace(/<!--LEAD_ONLY:[^>]*-->/g, '').trim()}</div>
+                        <div style={{ color: '#64748b', fontSize: '0.68rem', marginTop: '4px' }}>
+                          {n.created_at ? new Date(n.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
+        </div>
+
+        {activeTab === 'compliance_calendar' ? (
+          <ComplianceCalendarView
+            leadUser={leadUser}
+            mergedComplianceItems={mergedComplianceItems}
+            employees={employees}
+            complianceConfig={complianceConfig}
+            onOpenCalendarModal={onOpenCalendarModal}
+            onOpenConfigModal={onOpenConfigModal}
+            onOpenScorecardModal={onOpenScorecardModal}
+            onOpenDelayModal={onOpenDelayModal}
+            onDeleteCalendarEntry={onDeleteCalendarEntry}
+          />
+        ) : (
+        <>
+        {/* Compliance Deadlines Summary Strip on Lead/Admin Dashboard */}
+        <div style={{
+          padding: '1rem 1.25rem',
+          backgroundColor: '#0f172a',
+          border: '1px solid rgba(59,130,246,0.3)',
+          borderRadius: '14px',
+          marginBottom: '1.25rem',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '1rem'
+        }}>
+          <div>
+            <div style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: '#60a5fa', letterSpacing: '0.6px' }}>
+              Compliance Overview ({leadUser?.id === 'hr' ? 'Firm-Wide' : `${leadUser?.name}'s Scope`})
+            </div>
+            <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.82rem', color: '#e2e8f0' }}>
+              <span>Active: <strong>{compStats.active}</strong></span>
+              <span style={{ color: '#fbbf24' }}>Due ≤7d: <strong>{compStats.due7}</strong></span>
+              <span style={{ color: '#7dd3fc' }}>Due ≤15d: <strong>{compStats.due15}</strong></span>
+              <span style={{ color: compStats.overdue > 0 ? '#f87171' : '#94a3b8' }}>Overdue: <strong>{compStats.overdue}</strong></span>
+              <span style={{ color: '#c4b5fd' }}>Awaiting Review: <strong>{compStats.awaitingReview}</strong></span>
+              <span style={{ color: '#34d399' }}>Completed: <strong>{compStats.completed}</strong></span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.74rem', color: '#94a3b8' }}>
+              {['GST', 'Income Tax', 'TDS', 'Audit'].map(cat => (
+                <span key={cat} style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.05)', color: '#cbd5e1' }}>
+                  {cat}: <strong>{compStats.byCat[cat] || 0}</strong>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('compliance_calendar')}
+            style={{
+              padding: '0.55rem 1rem',
+              backgroundColor: 'rgba(59,130,246,0.18)',
+              border: '1px solid rgba(59,130,246,0.45)',
+              color: '#93c5fd',
+              borderRadius: '8px',
+              cursor: 'pointer',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Calendar size={15} /> Open Compliance Calendar →
+          </button>
         </div>
 
         {/* KPI Metrics Cards */}
@@ -364,6 +613,29 @@ export const PerformanceDashboard = ({
                 <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#f59e0b' }}>{myInProgCount}</h3>
               </div>
               <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(245,158,11,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f59e0b' }}>
+                <Clock size={20} />
+              </div>
+            </div>
+          </div>
+
+          <div className="glass-card" style={{
+            padding: '1.25rem',
+            border: myBlockedCount > 0 ? '1.5px solid rgba(245,158,11,0.6)' : undefined,
+            backgroundColor: myBlockedCount > 0 ? 'rgba(245,158,11,0.08)' : undefined,
+            cursor: 'pointer'
+          }}
+          onClick={() => setActiveTab('blocked_client_docs')}
+          title="Click to view deliverables blocked on client documents"
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: myBlockedCount > 0 ? '#fde68a' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: myBlockedCount > 0 ? 700 : 500 }}>Blocked: Client Docs</p>
+                  {myBlockedCount > 0 && <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />}
+                </div>
+                <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#f59e0b' }}>{myBlockedCount}</h3>
+              </div>
+              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(245,158,11,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f59e0b' }}>
                 <Clock size={20} />
               </div>
             </div>
@@ -453,6 +725,7 @@ export const PerformanceDashboard = ({
               <option value="all">All Statuses</option>
               <option value="assigned">Assigned</option>
               <option value="in_progress">In Progress</option>
+              <option value="waiting_client_docs">⏳ Blocked (Client Docs)</option>
               <option value="submitted">Awaiting Scorecard</option>
               <option value="completed">Completed & Evaluated</option>
             </select>
@@ -625,6 +898,7 @@ export const PerformanceDashboard = ({
                   const isCompleted = task.status === 'completed';
                   const isInProgress = task.status === 'in_progress';
                   const isAssigned = task.status === 'assigned';
+                  const isBlocked = task.status === 'waiting_client_docs';
 
                   const prio = (task.priority || 'medium').toLowerCase();
                   const prioBadge = prio === 'urgent'
@@ -635,7 +909,7 @@ export const PerformanceDashboard = ({
                     ? { label: '☕ Low', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' }
                     : { label: '🔹 Medium', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)' };
 
-                  const isOverdue = task.due_date && new Date(task.due_date) < new Date() && !isCompleted;
+                  const isOverdue = task.due_date && new Date(task.due_date) < new Date() && !isCompleted && !isBlocked;
 
                   return (
                     <div
@@ -643,7 +917,9 @@ export const PerformanceDashboard = ({
                       className="glass-card"
                       style={{
                         padding: '1.35rem',
-                        border: isSubmitted
+                        border: isBlocked
+                          ? '1.5px solid rgba(245,158,11,0.5)'
+                          : isSubmitted
                           ? '1.5px solid rgba(139,92,246,0.45)'
                           : isCompleted
                           ? '1px solid rgba(16,185,129,0.35)'
@@ -679,18 +955,59 @@ export const PerformanceDashboard = ({
                               {task.category || 'General'}
                             </span>
 
+                            {(task.is_compliance || task.compliance) && (
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                backgroundColor: 'rgba(59,130,246,0.18)',
+                                color: '#93c5fd',
+                                border: '1px solid rgba(59,130,246,0.35)'
+                              }}>
+                                ⚖️ Compliance{task.compliance?.client_name ? ` • ${task.compliance.client_name}` : ''}
+                              </span>
+                            )}
+
                             <span style={{
                               padding: '2px 8px',
                               borderRadius: '6px',
                               fontSize: '0.72rem',
                               fontWeight: 700,
-                              backgroundColor: isCompleted ? 'rgba(16,185,129,0.15)' : isSubmitted ? 'rgba(139,92,246,0.18)' : isInProgress ? 'rgba(245,158,11,0.15)' : 'rgba(56,189,248,0.15)',
-                              color: isCompleted ? '#10b981' : isSubmitted ? '#a78bfa' : isInProgress ? '#f59e0b' : '#38bdf8'
+                              backgroundColor: isBlocked
+                                ? 'rgba(245,158,11,0.2)'
+                                : isCompleted
+                                ? 'rgba(16,185,129,0.15)'
+                                : isSubmitted
+                                ? 'rgba(139,92,246,0.18)'
+                                : isInProgress
+                                ? 'rgba(245,158,11,0.15)'
+                                : 'rgba(56,189,248,0.15)',
+                              color: isBlocked
+                                ? '#f59e0b'
+                                : isCompleted
+                                ? '#10b981'
+                                : isSubmitted
+                                ? '#a78bfa'
+                                : isInProgress
+                                ? '#f59e0b'
+                                : '#38bdf8'
                             }}>
-                              {isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted (Scorecard Ready)' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
+                              {isBlocked ? '⏳ Blocked (Client Docs)' : isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted (Scorecard Ready)' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
                             </span>
 
-                            {isOverdue && (
+                            {isBlocked ? (
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                backgroundColor: 'rgba(245,158,11,0.15)',
+                                color: '#fde68a'
+                              }}>
+                                ⏳ SLA Paused (Client Delay)
+                              </span>
+                            ) : isOverdue ? (
                               <span style={{
                                 padding: '2px 8px',
                                 borderRadius: '6px',
@@ -701,7 +1018,7 @@ export const PerformanceDashboard = ({
                               }}>
                                 ⚠️ Overdue
                               </span>
-                            )}
+                            ) : null}
                           </div>
 
                           <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 4px', color: '#fff' }}>
@@ -741,6 +1058,117 @@ export const PerformanceDashboard = ({
                           </div>
                         </div>
                       </div>
+
+                      {/* Compliance Statutory & Internal Deadlines Bar */}
+                      {(task.is_compliance || task.compliance) && (
+                        <div style={{
+                          padding: '10px 14px',
+                          backgroundColor: 'rgba(59,130,246,0.08)',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(59,130,246,0.28)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '0.75rem',
+                          fontSize: '0.78rem'
+                        }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', alignItems: 'center' }}>
+                            <span>
+                              Client: <strong style={{ color: '#fbbf24' }}>{task.compliance?.client_name || 'Client'}</strong>
+                            </span>
+                            {task.compliance?.subcategory && (
+                              <span>Type: <strong style={{ color: '#fff' }}>{task.compliance.subcategory}</strong></span>
+                            )}
+                            {task.compliance?.financial_year && (
+                              <span>
+                                Period: <strong style={{ color: '#e2e8f0' }}>{task.compliance.financial_year}{task.compliance?.assessment_year && task.compliance.assessment_year !== 'N/A' ? ` / ${task.compliance.assessment_year}` : ''}</strong>
+                              </span>
+                            )}
+                            <span>
+                              ⚖️ Statutory Due: <strong style={{ color: '#fbbf24' }}>{formatDisplayDate(task.compliance?.statutory_due_date)}</strong>
+                              {task.compliance?.statutory_date_source && (
+                                <span style={{ color: '#94a3b8', marginLeft: '4px' }}>({task.compliance.statutory_date_source === 'imported' ? 'Imported' : 'Manual'})</span>
+                              )}
+                            </span>
+                            <span>
+                              🎯 Internal Target: <strong style={{ color: '#7dd3fc' }}>{formatDisplayDate(task.compliance?.internal_target_date || task.due_date)}</strong>
+                            </span>
+                          </div>
+                          {Array.isArray(task.compliance?.required_docs_checklist) && task.compliance.required_docs_checklist.length > 0 && (
+                            <span style={{ color: '#cbd5e1' }}>
+                              Docs: <strong>{task.compliance.required_docs_checklist.filter(d => d.received).length}/{task.compliance.required_docs_checklist.length}</strong>
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Client Document Delay Active Banner */}
+                      {(isBlocked || task.client_delay?.is_delayed) && (
+                        <div style={{
+                          padding: '12px 14px',
+                          backgroundColor: 'rgba(245,158,11,0.09)',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(245,158,11,0.35)',
+                          fontSize: '0.82rem'
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span style={{ fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.5px' }}>
+                                ⏳ Waiting For Client Documents
+                              </span>
+                              {task.client_delay?.current_delay?.reported_at && (
+                                <span style={{ padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.25)', color: '#fbbf24' }}>
+                                  Blocked since {new Date(task.client_delay.current_delay.reported_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenDelayModal && onOpenDelayModal(task)}
+                              className="btn btn-secondary"
+                              style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#fde68a', display: 'flex', alignItems: 'center', gap: '4px' }}
+                            >
+                              📋 Manage Delay & Follow-ups
+                            </button>
+                          </div>
+
+                          {task.client_delay?.current_delay?.description && (
+                            <p style={{ margin: '0 0 8px', color: '#fef3c7', fontSize: '0.82rem', lineHeight: 1.5 }}>
+                              <strong>Required:</strong> {task.client_delay.current_delay.description}
+                            </p>
+                          )}
+
+                          {/* Missing Docs Checklist */}
+                          {task.client_delay?.current_delay?.missing_docs?.length > 0 && (
+                            <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(245,158,11,0.2)' }}>
+                              <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fde68a', textTransform: 'uppercase' }}>Missing Documents Checklist:</span>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                                {task.client_delay.current_delay.missing_docs.map((doc, idx) => (
+                                  <span key={idx} style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 600,
+                                    backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)',
+                                    color: doc.received ? '#10b981' : '#fca5a5',
+                                    border: `1px solid ${doc.received ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`
+                                  }}>
+                                    {doc.received ? '✓ ' : '✗ '}{doc.name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Latest Follow-up */}
+                          {task.client_delay?.current_delay?.follow_ups?.length > 0 && (
+                            <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#fde68a' }}>
+                              <strong>Latest Follow-up:</strong> ({task.client_delay.current_delay.follow_ups.slice(-1)[0].method} on {task.client_delay.current_delay.follow_ups.slice(-1)[0].date}): {task.client_delay.current_delay.follow_ups.slice(-1)[0].remarks}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* Employee Submission Handover Notes (if submitted or completed) */}
                       {task.submission_notes && (
@@ -836,9 +1264,28 @@ export const PerformanceDashboard = ({
                           >
                             <option value="assigned">Status: Assigned</option>
                             <option value="in_progress">Status: In Progress</option>
+                            <option value="waiting_client_docs">Status: Blocked (Client Docs)</option>
                             <option value="submitted">Status: Submitted</option>
                             <option value="completed">Status: Completed</option>
                           </select>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenDelayModal && onOpenDelayModal(task)}
+                            className="btn btn-secondary"
+                            style={{
+                              padding: '4px 8px',
+                              fontSize: '0.74rem',
+                              borderColor: isBlocked ? 'rgba(245,158,11,0.5)' : undefined,
+                              color: isBlocked ? '#f59e0b' : undefined,
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}
+                            title="Manage Client Document Delay & Follow-ups"
+                          >
+                            <Clock size={12} /> {isBlocked ? 'Manage Delay' : 'Log Delay'}
+                          </button>
 
                           <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
                             Assigned {new Date(task.assigned_at || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
@@ -904,6 +1351,8 @@ export const PerformanceDashboard = ({
               </div>
             )}
           </div>
+        )}
+        </>
         )}
       </div>
     </div>
