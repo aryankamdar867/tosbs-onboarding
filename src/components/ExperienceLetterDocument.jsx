@@ -95,6 +95,9 @@ export const ExperienceLetterDocument = ({ data, id = 'tosbs-experience-letter-d
         <p style={{ margin: 0, fontWeight: 700, fontSize: '11.5px' }}>TOSBS - The One Stop Business Solution Pvt Ltd</p>
         <p style={{ margin: '2px 0 0 0' }}>01 Suman Apartment, Opp. Patil Plaza, Mitra Mandal Colony, Parvati, Pune, MH 411009 contact@tosbs.com</p>
         <p style={{ margin: '2px 0 0 0' }}>www.tosbs.com | +91 92011 11911</p>
+        <p style={{ margin: '10px 0 0 0', fontSize: '10px', color: '#6b7280', fontStyle: 'italic' }}>
+          This is a system-generated PDF.
+        </p>
       </div>
     </div>
   );
@@ -105,13 +108,15 @@ export const ExperienceLetterDocument = ({ data, id = 'tosbs-experience-letter-d
         @media print {
           @page {
             size: A4 portrait;
-            margin: 12mm 15mm 12mm 15mm;
+            margin: 0;
           }
-          body {
+          html, body {
             background-color: #ffffff !important;
             color: #000000 !important;
             margin: 0 !important;
             padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -125,11 +130,13 @@ export const ExperienceLetterDocument = ({ data, id = 'tosbs-experience-letter-d
           }
           .exit-letter-page {
             box-shadow: none !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            min-height: auto !important;
+            margin: 0 auto !important;
+            padding: 15mm 18mm 14mm 18mm !important;
+            width: 210mm !important;
+            max-width: 100% !important;
+            min-height: 295mm !important;
             height: auto !important;
+            background: #ffffff !important;
             page-break-inside: avoid !important;
             break-inside: avoid !important;
           }

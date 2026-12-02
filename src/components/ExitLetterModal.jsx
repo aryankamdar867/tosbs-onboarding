@@ -123,8 +123,25 @@ export const ExitLetterModal = ({
     }
   }, [employee, initialData]);
 
+  useEffect(() => {
+    document.body.classList.add('has-exit-letter-modal');
+    return () => {
+      document.body.classList.remove('has-exit-letter-modal');
+    };
+  }, []);
+
   const handlePrint = () => {
+    const prevTitle = document.title;
+    const safeName = (formData.fullName || employee?.full_name || 'Employee').replace(/[^a-zA-Z0-9]+/g, '_');
+    const docLabel = activeType === 'relieving' ? 'Relieving_Letter' : 'Experience_Letter';
+    document.title = `${docLabel}_${safeName}`;
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
     window.print();
+    setTimeout(restore, 1500);
   };
 
   const handleSaveExitLetter = async () => {
@@ -224,7 +241,7 @@ export const ExitLetterModal = ({
   };
 
   return (
-    <div style={{
+    <div className="exit-letter-modal-overlay" style={{
       position: 'fixed',
       top: 0,
       left: 0,
@@ -238,6 +255,53 @@ export const ExitLetterModal = ({
       padding: '1rem',
       overflowY: 'auto'
     }}>
+      <style>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 0;
+          }
+          html, body {
+            background: #ffffff !important;
+            background-color: #ffffff !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
+          }
+          body.has-exit-letter-modal .app-container {
+            display: block !important;
+            background: #ffffff !important;
+            min-height: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
+          body.has-exit-letter-modal .app-container > *:not(.exit-letter-modal-overlay) {
+            display: none !important;
+          }
+          body.has-exit-letter-modal .exit-letter-modal-overlay {
+            position: static !important;
+            inset: auto !important;
+            background: #ffffff !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            display: block !important;
+            overflow: visible !important;
+          }
+          body.has-exit-letter-modal .exit-letter-modal-body {
+            width: 100% !important;
+            max-width: none !important;
+            min-height: 0 !important;
+            background: #ffffff !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+          }
+        }
+      `}</style>
       {/* Top Header Bar (Fixed / Sticky) */}
       <div className="no-print" style={{
         width: '100%',
@@ -410,7 +474,7 @@ export const ExitLetterModal = ({
       </div>
 
       {/* Main Content Area */}
-      <div style={{
+      <div className="exit-letter-modal-body" style={{
         width: '100%',
         maxWidth: '920px',
         backgroundColor: mode === 'preview' ? '#f3f4f6' : '#1a2332',
