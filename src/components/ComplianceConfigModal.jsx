@@ -116,7 +116,8 @@ export const ComplianceConfigModal = ({
         internal_days_before: parsedInternal.length ? parsedInternal : [7, 3, 1],
         statutory_days_before: parsedStatutory.length ? parsedStatutory : [15, 7, 3, 1],
         overdue_max_reminders: Math.max(0, Math.min(20, Number(reminderSettings.overdue_max_reminders ?? 3))),
-        overdue_interval_days: Math.max(1, Math.min(30, Number(reminderSettings.overdue_interval_days ?? 3)))
+        overdue_interval_days: Math.max(1, Math.min(30, Number(reminderSettings.overdue_interval_days ?? 3))),
+        review_sla_hours: Math.max(1, Math.min(720, Number(reminderSettings.review_sla_hours ?? 48)))
       },
       updated_at: new Date().toISOString()
     };
@@ -435,6 +436,21 @@ export const ComplianceConfigModal = ({
                   />
                   <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Minimum cooldown days between overdue alerts</span>
                 </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                  Pending Lead Review SLA Alert (Hours)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={reminderSettings.review_sla_hours ?? 48}
+                  onChange={(e) => setReminderSettings(prev => ({ ...prev, review_sla_hours: Number(e.target.value) }))}
+                  style={darkInputStyle}
+                />
+                <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Alert lead if submitted work awaits review longer than these hours</span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.85rem 1rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}>

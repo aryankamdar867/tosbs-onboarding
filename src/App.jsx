@@ -16,6 +16,7 @@ import PerformanceDashboard from './components/PerformanceDashboard';
 import ClientDelayModal from './components/ClientDelayModal';
 import ComplianceCalendarModal from './components/ComplianceCalendarModal';
 import ComplianceConfigModal from './components/ComplianceConfigModal';
+import ReviewModal from './components/ReviewModal';
 import {
   DEFAULT_COMPLIANCE_CATEGORIES,
   DEFAULT_REMINDER_SETTINGS,
@@ -25,6 +26,16 @@ import {
   mergeCalendarAndTasks,
   evaluateComplianceReminders
 } from './utils/complianceHelpers';
+import {
+  canReviewTask,
+  normalizeTaskReview,
+  buildMarkUnderReviewPayload,
+  buildLeadReviewDecisionPayload,
+  buildReassignReviewerPayload,
+  evaluateReviewSlaReminders,
+  REVIEWABLE_STATUSES,
+  isAuthorizedLeadOrAdmin
+} from './utils/reviewHelpers';
 import {
   sendResendEmail,
   sendOfferLetterEmail,
@@ -41,7 +52,7 @@ import {
   Lock, ArrowRight, MapPin, Building, CreditCard, Bell, CalendarDays, Gift,
   UserMinus, AlertCircle, Calendar, FileCheck, Printer, Download,
   StickyNote, Pin, Tag, Edit3, TrendingUp, Target, CheckSquare, Star, Send,
-  Mail, Loader2
+  Mail, Loader2, History, RotateCcw
 } from 'lucide-react';
 // Festival calendar — auto-checked against today's date, no manual entry needed.
 // Fixed-date festivals repeat every year. Movable ones (Holi, Eid, Diwali, etc.)
@@ -284,6 +295,7 @@ function App() {
   const [selectedOfferLetterEmployee, setSelectedOfferLetterEmployee] = useState(null);
   const [selectedOfferLetterData, setSelectedOfferLetterData] = useState(null);
   const [isOfferLetterHrMode, setIsOfferLetterHrMode] = useState(false);
+  const [offerLetterAutoPrint, setOfferLetterAutoPrint] = useState(false);
   const [offerLettersMap, setOfferLettersMap] = useState({});
   const [myOfferLetter, setMyOfferLetter] = useState(null);
   const [offerLetterSearch, setOfferLetterSearch] = useState('');
@@ -295,6 +307,7 @@ function App() {
   const [selectedExitLetterEmployee, setSelectedExitLetterEmployee] = useState(null);
   const [selectedExitLetterData, setSelectedExitLetterData] = useState(null);
   const [isExitLetterHrMode, setIsExitLetterHrMode] = useState(false);
+  const [exitLetterAutoPrint, setExitLetterAutoPrint] = useState(false);
   const [relievingLettersMap, setRelievingLettersMap] = useState({});
   const [experienceLettersMap, setExperienceLettersMap] = useState({});
   const [myRelievingLetter, setMyRelievingLetter] = useState(null);
@@ -340,6 +353,9 @@ function App() {
   const [scorecardModalMode, setScorecardModalMode] = useState('view'); // 'view' | 'evaluate'
   const [isClientDelayModalOpen, setIsClientDelayModalOpen] = useState(false);
   const [selectedDelayTask, setSelectedDelayTask] = useState(null);
+  const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [selectedReviewTask, setSelectedReviewTask] = useState(null);
+  const [reviewModalInitialTab, setReviewModalInitialTab] = useState('review');
   const [employeeTasks, setEmployeeTasks] = useState([]);
   const [employeePerformanceLoading, setEmployeePerformanceLoading] = useState(false);
 
@@ -3852,12 +3868,53 @@ const loadReimbursements = async (empId) => {
 
   const handleUpdateTaskStatus = async (taskItem, newStatus) => {
     try {
+      const actor = leadUser || hrUser || activeEmployee;
+      const isLeadActor = Boolean(leadUser || hrUser);
+
+      // Guard review-gated statuses & prevent self-approval / unauthorized status jumps
+      if (newStatus === 'completed') {
+        if (!isLeadActor || !canReviewTask(actor, taskItem)) {
+          alert('Unauthorized: Only an authorized Team Lead / HR Admin (non-assignee) can approve and complete a task through the Lead Review workflow.');
+          return;
+        }
+        if (taskItem.status !== 'completed') {
+          if (REVIEWABLE_STATUSES.includes(taskItem.status)) {
+            setSelectedReviewTask(taskItem);
+            setReviewModalInitialTab('review');
+            setIsReviewModalOpen(true);
+          } else {
+            alert('Task cannot be marked Completed directly. It must first be submitted by the employee and approved via Lead Review.');
+          }
+          return;
+        }
+      }
+
+      if (newStatus === 'under_review') {
+        await handleMarkUnderReview(taskItem);
+        return;
+      }
+
+      if (newStatus === 'rework_required') {
+        if (!isLeadActor || !canReviewTask(actor, taskItem)) {
+          alert('Unauthorized: Only an authorized Lead / HR Admin can request rework.');
+          return;
+        }
+        setSelectedReviewTask(taskItem);
+        setReviewModalInitialTab('review');
+        setIsReviewModalOpen(true);
+        return;
+      }
+
+      if (!isLeadActor && activeEmployee && taskItem.employee_id !== activeEmployee.id) {
+        alert('Unauthorized: You may only update tasks assigned to you.');
+        return;
+      }
+
       const now = new Date().toISOString();
       const updated = {
         ...taskItem,
         status: newStatus,
-        updated_at: now,
-        ...(newStatus === 'completed' && !taskItem.completed_at ? { completed_at: now } : {})
+        updated_at: now
       };
 
       if (taskItem.doc_id) {
@@ -3876,6 +3933,165 @@ const loadReimbursements = async (empId) => {
       }
     } catch (err) {
       console.error('Error updating task status:', err);
+    }
+  };
+
+  const handleMarkUnderReview = async (taskItem) => {
+    const actor = leadUser || hrUser;
+    if (!canReviewTask(actor, taskItem)) {
+      alert('Unauthorized: Only an authorized Team Lead / HR Admin can claim or review this deliverable.');
+      return;
+    }
+    try {
+      const now = new Date().toISOString();
+      const updated = buildMarkUnderReviewPayload({
+        task: taskItem,
+        reviewerName: actor?.name || 'Task Lead',
+        now
+      });
+
+      if (taskItem.doc_id) {
+        const { error } = await supabase
+          .from('employee_documents')
+          .update({
+            file_url: JSON.stringify(updated),
+            uploaded_at: now
+          })
+          .eq('id', taskItem.doc_id);
+        if (error) throw error;
+      }
+
+      setPerformanceTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+      setEmployeeTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+      setSelectedReviewTask(prev => (prev?.id === updated.id ? updated : prev));
+    } catch (err) {
+      console.error('Error marking task under review:', err);
+      alert('Failed to mark task Under Review: ' + err.message);
+    }
+  };
+
+  const handleReviewDecision = async (taskItem, { decision, comments, instructions = '', correctionChecklist = [] }) => {
+    const actor = leadUser || hrUser;
+    if (!canReviewTask(actor, taskItem)) {
+      throw new Error('Unauthorized: Only an authorized Team Lead / HR Admin can approve or request rework.');
+    }
+    const now = new Date().toISOString();
+    const reviewerName = actor?.name || 'Task Lead';
+    const updated = buildLeadReviewDecisionPayload({
+      task: taskItem,
+      decision,
+      reviewerName,
+      comments,
+      instructions,
+      correctionChecklist,
+      now
+    });
+
+    if (taskItem.doc_id) {
+      const { error } = await supabase
+        .from('employee_documents')
+        .update({
+          file_url: JSON.stringify(updated),
+          uploaded_at: now
+        })
+        .eq('id', taskItem.doc_id);
+      if (error) throw error;
+    }
+
+    setPerformanceTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+    setEmployeeTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+    setSelectedReviewTask(updated);
+
+    // Notify employee of review outcome
+    if (updated.employee_id) {
+      try {
+        if (decision === 'approved') {
+          await supabase.from('notifications').insert({
+            employee_id: updated.employee_id,
+            title: `✅ Deliverable Approved — ${updated.title}`,
+            message: `Your deliverable was reviewed and approved by ${reviewerName}. Status is now Completed and eligible for Scorecard evaluation.`,
+            is_announcement: false,
+            created_at: now
+          });
+        } else {
+          const chkCount = Array.isArray(correctionChecklist) ? correctionChecklist.length : 0;
+          await supabase.from('notifications').insert({
+            employee_id: updated.employee_id,
+            title: `↩️ Rework Requested — ${updated.title}`,
+            message: `Lead ${reviewerName} requested revisions: ${comments}${chkCount > 0 ? ` (${chkCount} checklist item(s))` : ''}. Please review instructions and resubmit.`,
+            is_announcement: false,
+            created_at: now
+          });
+        }
+      } catch (ne) {
+        console.error('Failed to send review decision notification:', ne);
+      }
+    }
+
+    setIsReviewModalOpen(false);
+    setSelectedReviewTask(null);
+    return updated;
+  };
+
+  const handleApproveTask = async (taskItem, { comments = '', openScorecard = false } = {}) => {
+    const updated = await handleReviewDecision(taskItem, {
+      decision: 'approved',
+      comments
+    });
+    if (openScorecard && updated) {
+      setSelectedPerformanceTask(updated);
+      setScorecardModalMode('evaluate');
+      setIsScorecardModalOpen(true);
+    }
+  };
+
+  const handleRequestRework = async (taskItem, { reason = '', instructions = '', correctionChecklist = [] } = {}) => {
+    await handleReviewDecision(taskItem, {
+      decision: 'rework_required',
+      comments: reason,
+      instructions,
+      correctionChecklist
+    });
+  };
+
+  const handleReassignReviewer = async (taskItem, newReviewer) => {
+    const actor = leadUser || hrUser;
+    if (!isAuthorizedLeadOrAdmin(actor)) {
+      throw new Error('Unauthorized: Only authorized Leads / HR Admin can reassign reviewers.');
+    }
+    const now = new Date().toISOString();
+    const updated = buildReassignReviewerPayload({
+      task: taskItem,
+      newReviewer,
+      reassignedBy: actor?.name || 'Task Lead',
+      now
+    });
+
+    if (taskItem.doc_id) {
+      const { error } = await supabase
+        .from('employee_documents')
+        .update({
+          file_url: JSON.stringify(updated),
+          uploaded_at: now
+        })
+        .eq('id', taskItem.doc_id);
+      if (error) throw error;
+    }
+
+    setPerformanceTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+    setEmployeeTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
+    setSelectedReviewTask(updated);
+
+    try {
+      await supabase.from('notifications').insert({
+        employee_id: null,
+        title: `👤 Reviewer Assigned — ${updated.title}`,
+        message: `${actor?.name || 'Lead'} assigned "${updated.title}" (${updated.employee_name}) to ${newReviewer} for Lead Review. <!--LEAD_ONLY:${newReviewer}-->`,
+        is_announcement: false,
+        created_at: now
+      });
+    } catch (ne) {
+      console.error('Failed to notify reassigned reviewer:', ne);
     }
   };
 
@@ -4335,9 +4551,13 @@ const loadReimbursements = async (empId) => {
       const merged = mergeCalendarAndTasks(complianceEntries, performanceTasks);
       const todayStr = getTodayISTString();
       const reminders = evaluateComplianceReminders(merged, complianceConfig?.reminder_settings, todayStr);
+      const reviewReminders = evaluateReviewSlaReminders(
+        performanceTasks,
+        complianceConfig?.reminder_settings?.review_sla_hours
+      );
 
-      if (reminders.length === 0) {
-        if (!silent) alert('All compliance reminders are up to date (no new alerts due).');
+      if (reminders.length === 0 && reviewReminders.length === 0) {
+        if (!silent) alert('All compliance & pending review reminders are up to date (no new alerts due).');
         return;
       }
 
@@ -4386,9 +4606,48 @@ const loadReimbursements = async (empId) => {
         }
       }
 
+      for (const rRem of reviewReminders) {
+        try {
+          await supabase.from('notifications').insert({
+            employee_id: rRem.employee_id ?? null,
+            title: rRem.title,
+            message: rRem.message,
+            is_announcement: false,
+            created_at: now
+          });
+
+          const t = rRem.task;
+          const prevReview = normalizeTaskReview(t);
+          const prevKeys = prevReview.sla_reminder_log?.sent_keys || [];
+          const updatedTask = {
+            ...t,
+            review: {
+              ...prevReview,
+              sla_reminder_log: {
+                sent_keys: [...prevKeys, rRem.key]
+              }
+            }
+          };
+
+          if (t.doc_id) {
+            await supabase
+              .from('employee_documents')
+              .update({
+                file_url: JSON.stringify(updatedTask),
+                uploaded_at: now
+              })
+              .eq('id', t.doc_id);
+          }
+
+          sentCount += 1;
+        } catch (err) {
+          console.error('Error dispatching review SLA reminder:', err);
+        }
+      }
+
       await Promise.all([loadPerformanceData(), loadComplianceData()]);
       if (!silent) {
-        alert(`Dispatched ${sentCount} compliance deadline reminder notification(s).`);
+        alert(`Dispatched ${sentCount} compliance & pending review reminder notification(s).`);
       }
     } catch (err) {
       console.error('Reminder check failed:', err);
@@ -4443,6 +4702,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const openHrOfferLetterModal = async (emp) => {
+    setOfferLetterAutoPrint(false);
     setSelectedOfferLetterEmployee(emp);
     setIsOfferLetterHrMode(true);
     const existing = offerLettersMap[emp.id];
@@ -4570,7 +4830,16 @@ const loadReimbursements = async (empId) => {
     }
   };
 
+  const handleDirectDownloadOfferLetter = (emp, letterData) => {
+    setSelectedOfferLetterEmployee(emp);
+    setSelectedOfferLetterData(letterData);
+    setIsOfferLetterHrMode(false);
+    setOfferLetterAutoPrint(true);
+    setIsOfferLetterModalOpen(true);
+  };
+
   const openHrExitLetterModal = async (emp, type = 'relieving') => {
+    setExitLetterAutoPrint(false);
     setSelectedExitLetterEmployee(emp);
     setExitLetterType(type);
     setIsExitLetterHrMode(true);
@@ -4648,6 +4917,15 @@ const loadReimbursements = async (empId) => {
       });
     }
 
+    setIsExitLetterModalOpen(true);
+  };
+
+  const handleDirectDownloadExitLetter = (emp, type, letterData) => {
+    setSelectedExitLetterEmployee(emp);
+    setSelectedExitLetterData(letterData);
+    setExitLetterType(type);
+    setIsExitLetterHrMode(false);
+    setExitLetterAutoPrint(true);
     setIsExitLetterModalOpen(true);
   };
 
@@ -5409,6 +5687,12 @@ const loadReimbursements = async (empId) => {
             setSelectedDelayTask(task);
             setIsClientDelayModalOpen(true);
           }}
+          onOpenReviewModal={(task, tab = 'review') => {
+            setSelectedReviewTask(task);
+            setReviewModalInitialTab(tab);
+            setIsReviewModalOpen(true);
+          }}
+          onMarkUnderReview={handleMarkUnderReview}
           onOpenCalendarModal={(entry = null, defaultDateStr = '') => {
             setSelectedComplianceEntry(entry);
             setCalendarDefaultDate(defaultDateStr || '');
@@ -6657,17 +6941,31 @@ const loadReimbursements = async (empId) => {
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
                                 {/* Relieving Letter Button */}
                                 {relievingLettersMap[r.employee_id]?.data ? (
-                                  <button
-                                    onClick={() => {
-                                      const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date, resignation_date: r.resignation_date || r.created_at };
-                                      openHrExitLetterModal(empObj, 'relieving');
-                                    }}
-                                    className="btn btn-secondary"
-                                    style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                    title="View or Edit Relieving Letter"
-                                  >
-                                    <FileText size={13} color="var(--color-success)" /> Relieving Letter (Issued ✓)
-                                  </button>
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date, resignation_date: r.resignation_date || r.created_at };
+                                        openHrExitLetterModal(empObj, 'relieving');
+                                      }}
+                                      className="btn btn-secondary"
+                                      style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      title="View or Edit Relieving Letter"
+                                    >
+                                      <FileText size={13} color="var(--color-success)" /> Relieving Letter (Issued ✓)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date, resignation_date: r.resignation_date || r.created_at };
+                                        handleDirectDownloadExitLetter(empObj, 'relieving', relievingLettersMap[r.employee_id].data);
+                                      }}
+                                      className="btn btn-primary"
+                                      style={{ fontSize: '0.75rem', padding: '0.35rem 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      title="Download Relieving Letter PDF"
+                                    >
+                                      <Download size={13} /> Download Relieving
+                                    </button>
+                                  </>
                                 ) : (
                                   <button
                                     onClick={() => {
@@ -6683,17 +6981,31 @@ const loadReimbursements = async (empId) => {
 
                                 {/* Experience Letter Button */}
                                 {experienceLettersMap[r.employee_id]?.data ? (
-                                  <button
-                                    onClick={() => {
-                                      const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date };
-                                      openHrExitLetterModal(empObj, 'experience');
-                                    }}
-                                    className="btn btn-secondary"
-                                    style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                    title="View or Edit Experience Letter"
-                                  >
-                                    <Award size={13} color="var(--color-success)" /> Experience Letter (Issued ✓)
-                                  </button>
+                                  <>
+                                    <button
+                                      onClick={() => {
+                                        const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date };
+                                        openHrExitLetterModal(empObj, 'experience');
+                                      }}
+                                      className="btn btn-secondary"
+                                      style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      title="View or Edit Experience Letter"
+                                    >
+                                      <Award size={13} color="var(--color-success)" /> Experience Letter (Issued ✓)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const empObj = employees.find(e => e.id === r.employee_id) || { id: r.employee_id, full_name: r.profiles?.full_name, position: r.profiles?.position, notice_end_date: r.notice_end_date };
+                                        handleDirectDownloadExitLetter(empObj, 'experience', experienceLettersMap[r.employee_id].data);
+                                      }}
+                                      className="btn btn-primary"
+                                      style={{ fontSize: '0.75rem', padding: '0.35rem 0.65rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                      title="Download Experience Letter PDF"
+                                    >
+                                      <Download size={13} /> Download Experience
+                                    </button>
+                                  </>
                                 ) : (
                                   <button
                                     onClick={() => {
@@ -7013,7 +7325,17 @@ const loadReimbursements = async (empId) => {
                                             <span>{emailSendingMap[`offer_${emp.id}`] ? 'Sending...' : 'Email'}</span>
                                           </button>
                                           <button
+                                            type="button"
+                                            onClick={() => handleDirectDownloadOfferLetter(emp, letter.data)}
+                                            className="btn btn-primary"
+                                            style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                            title="Directly download Offer Letter PDF"
+                                          >
+                                            <Download size={14} /> Download
+                                          </button>
+                                          <button
                                             onClick={() => {
+                                              setOfferLetterAutoPrint(false);
                                               setSelectedOfferLetterEmployee(emp);
                                               setSelectedOfferLetterData(letter.data);
                                               setIsOfferLetterHrMode(false);
@@ -7318,7 +7640,17 @@ const loadReimbursements = async (empId) => {
                                             <span>{emailSendingMap[`relieving_${emp.id}`] ? 'Sending...' : 'Email'}</span>
                                           </button>
                                           <button
+                                            type="button"
+                                            onClick={() => handleDirectDownloadExitLetter(emp, 'relieving', letter.data)}
+                                            className="btn btn-primary"
+                                            style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                            title="Directly download Relieving Letter PDF"
+                                          >
+                                            <Download size={14} /> Download
+                                          </button>
+                                          <button
                                             onClick={() => {
+                                              setExitLetterAutoPrint(false);
                                               setSelectedExitLetterEmployee(emp);
                                               setSelectedExitLetterData(letter.data);
                                               setExitLetterType('relieving');
@@ -7624,7 +7956,17 @@ const loadReimbursements = async (empId) => {
                                             <span>{emailSendingMap[`exp_${emp.id}`] ? 'Sending...' : 'Email'}</span>
                                           </button>
                                           <button
+                                            type="button"
+                                            onClick={() => handleDirectDownloadExitLetter(emp, 'experience', letter.data)}
+                                            className="btn btn-primary"
+                                            style={{ fontSize: '0.75rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                            title="Directly download Experience Letter PDF"
+                                          >
+                                            <Download size={14} /> Download
+                                          </button>
+                                          <button
                                             onClick={() => {
+                                              setExitLetterAutoPrint(false);
                                               setSelectedExitLetterEmployee(emp);
                                               setSelectedExitLetterData(letter.data);
                                               setExitLetterType('experience');
@@ -8628,8 +8970,17 @@ const loadReimbursements = async (empId) => {
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button onClick={() => exportSingleEmployeeSheet(selectedEmp, selectedEmpDetails, selectedEmpVerification, selectedEmpDocs)} className="btn btn-secondary"><FileText size={16} /> Download as Excel</button>
               <button onClick={() => openHrOfferLetterModal(selectedEmp)} className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}><FileCheck size={16} /> Offer Letter</button>
+              {offerLettersMap[selectedEmp.id]?.data && (
+                <button onClick={() => handleDirectDownloadOfferLetter(selectedEmp, offerLettersMap[selectedEmp.id].data)} className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }} title="Download Offer Letter PDF"><Download size={15} /></button>
+              )}
               <button onClick={() => openHrExitLetterModal(selectedEmp, 'relieving')} className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}><FileText size={16} /> Relieving Letter</button>
+              {relievingLettersMap[selectedEmp.id]?.data && (
+                <button onClick={() => handleDirectDownloadExitLetter(selectedEmp, 'relieving', relievingLettersMap[selectedEmp.id].data)} className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }} title="Download Relieving Letter PDF"><Download size={15} /></button>
+              )}
               <button onClick={() => openHrExitLetterModal(selectedEmp, 'experience')} className="btn btn-secondary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}><Award size={16} /> Experience Letter</button>
+              {experienceLettersMap[selectedEmp.id]?.data && (
+                <button onClick={() => handleDirectDownloadExitLetter(selectedEmp, 'experience', experienceLettersMap[selectedEmp.id].data)} className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }} title="Download Experience Letter PDF"><Download size={15} /></button>
+              )}
               <button 
                 onClick={() => { 
                   setSelectedPerformanceTask({ employee_id: selectedEmp.id, employee_name: selectedEmp.full_name, employee_code: selectedEmp.short_code, employee_position: selectedEmp.position }); 
@@ -10749,7 +11100,8 @@ const loadReimbursements = async (empId) => {
               const totalAssigned = myTasks.length;
               const inProgress = myTasks.filter(t => t.status === 'in_progress').length;
               const blockedClientDocs = myTasks.filter(t => t.status === 'waiting_client_docs').length;
-              const submitted = myTasks.filter(t => t.status === 'submitted').length;
+              const awaitingReviewCount = myTasks.filter(t => REVIEWABLE_STATUSES.includes(t.status)).length;
+              const reworkCount = myTasks.filter(t => t.status === 'rework_required').length;
               const completedWithScorecard = myTasks.filter(t => t.status === 'completed' && t.scorecard).length;
 
               const evaluatedList = myTasks.filter(t => t.scorecard && t.scorecard.percentage != null);
@@ -10836,8 +11188,20 @@ const loadReimbursements = async (empId) => {
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Submitted</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#a78bfa' }}>{submitted}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Awaiting Review</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#a78bfa' }}>{awaitingReviewCount}</h3>
+                    </div>
+
+                    <div className="glass-card" style={{
+                      padding: '1.25rem',
+                      border: reworkCount > 0 ? '1px solid rgba(249,115,22,0.55)' : undefined,
+                      backgroundColor: reworkCount > 0 ? 'rgba(249,115,22,0.08)' : undefined
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <p style={{ margin: 0, fontSize: '0.75rem', color: reworkCount > 0 ? '#fdba74' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: reworkCount > 0 ? 700 : 500 }}>Rework Required</p>
+                        {reworkCount > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#f97316' }} />}
+                      </div>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#fb923c' }}>{reworkCount}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
@@ -10955,7 +11319,13 @@ const loadReimbursements = async (empId) => {
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                       {myTasks.map((task) => {
+                        const rev = normalizeTaskReview(task);
+                        const latestDecision = [...(rev.history || [])].reverse().find(h => h.decision === 'approved' || h.decision === 'rework_required') || null;
                         const isSubmitted = task.status === 'submitted';
+                        const isUnderReview = task.status === 'under_review';
+                        const isRework = task.status === 'rework_required';
+                        const isResubmitted = task.status === 'resubmitted';
+                        const isAwaitingReview = REVIEWABLE_STATUSES.includes(task.status);
                         const isCompleted = task.status === 'completed';
                         const isInProgress = task.status === 'in_progress';
                         const isAssigned = task.status === 'assigned';
@@ -10980,10 +11350,12 @@ const loadReimbursements = async (empId) => {
                               padding: '1.35rem',
                               border: isBlocked
                                 ? '1.5px solid rgba(245,158,11,0.45)'
+                                : isRework
+                                ? '1.5px solid rgba(249,115,22,0.55)'
                                 : isCompleted
                                 ? '1px solid rgba(16,185,129,0.35)'
-                                : isSubmitted
-                                ? '1.5px solid rgba(139,92,246,0.4)'
+                                : isAwaitingReview
+                                ? '1.5px solid rgba(139,92,246,0.45)'
                                 : '1px solid var(--border-color)',
                               display: 'flex',
                               flexDirection: 'column',
@@ -11039,6 +11411,12 @@ const loadReimbursements = async (empId) => {
                                       ? 'rgba(245,158,11,0.2)'
                                       : isCompleted
                                       ? 'rgba(16,185,129,0.15)'
+                                      : isRework
+                                      ? 'rgba(249,115,22,0.2)'
+                                      : isUnderReview
+                                      ? 'rgba(14,165,233,0.2)'
+                                      : isResubmitted
+                                      ? 'rgba(168,85,247,0.22)'
                                       : isSubmitted
                                       ? 'rgba(139,92,246,0.18)'
                                       : isInProgress
@@ -11048,14 +11426,41 @@ const loadReimbursements = async (empId) => {
                                       ? '#f59e0b'
                                       : isCompleted
                                       ? '#10b981'
+                                      : isRework
+                                      ? '#fb923c'
+                                      : isUnderReview
+                                      ? '#38bdf8'
+                                      : isResubmitted
+                                      ? '#d8b4fe'
                                       : isSubmitted
                                       ? '#a78bfa'
                                       : isInProgress
                                       ? '#f59e0b'
                                       : '#38bdf8'
                                   }}>
-                                    {isBlocked ? '⏳ Blocked (Client Docs)' : isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted • Under Review' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
+                                    {isBlocked ? '⏳ Blocked (Client Docs)'
+                                      : isCompleted ? '✓ Approved / Completed'
+                                      : isUnderReview ? '🔎 Under Lead Review'
+                                      : isResubmitted ? '🔄 Resubmitted • Awaiting Review'
+                                      : isRework ? '↩️ Rework Required'
+                                      : isSubmitted ? '📤 Submitted • Awaiting Review'
+                                      : isInProgress ? '⚙️ In Progress'
+                                      : '📌 Assigned'}
                                   </span>
+
+                                  {rev.revision_count > 0 && (
+                                    <span style={{
+                                      padding: '2px 8px',
+                                      borderRadius: '6px',
+                                      fontSize: '0.72rem',
+                                      fontWeight: 700,
+                                      backgroundColor: 'rgba(249,115,22,0.15)',
+                                      color: '#fdba74',
+                                      border: '1px solid rgba(249,115,22,0.3)'
+                                    }}>
+                                      🔄 Revisions: {rev.revision_count}
+                                    </span>
+                                  )}
 
                                   {isBlocked ? (
                                     <span style={{
@@ -11288,6 +11693,76 @@ const loadReimbursements = async (empId) => {
                               </div>
                             )}
 
+                            {/* Rework Required / Latest Lead Feedback Banner */}
+                            {(isRework || latestDecision) && (() => {
+                              const reviewObj = isRework && rev.active_rework
+                                ? {
+                                    decision: 'rework_required',
+                                    reviewer_name: rev.active_rework.requested_by,
+                                    reviewed_at: rev.active_rework.requested_at,
+                                    comments: rev.active_rework.reason,
+                                    instructions: rev.active_rework.instructions,
+                                    correction_checklist: rev.active_rework.correction_checklist
+                                  }
+                                : {
+                                    decision: latestDecision?.decision,
+                                    reviewer_name: latestDecision?.reviewed_by,
+                                    reviewed_at: latestDecision?.reviewed_at,
+                                    comments: latestDecision?.review_comments,
+                                    instructions: latestDecision?.instructions,
+                                    correction_checklist: latestDecision?.correction_checklist
+                                  };
+                              const isReworkBanner = reviewObj.decision === 'rework_required' || isRework;
+                              return (
+                                <div style={{
+                                  padding: '12px 14px',
+                                  backgroundColor: isReworkBanner ? 'rgba(249,115,22,0.1)' : 'rgba(16,185,129,0.08)',
+                                  borderRadius: '10px',
+                                  border: isReworkBanner ? '1.5px solid rgba(249,115,22,0.5)' : '1px solid rgba(16,185,129,0.3)',
+                                  fontSize: '0.82rem'
+                                }}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
+                                    <span style={{ fontWeight: 800, color: isReworkBanner ? '#fb923c' : '#34d399', textTransform: 'uppercase', fontSize: '0.74rem' }}>
+                                      {isReworkBanner ? '↩️ Rework Requested by Lead' : '✅ Latest Lead Review Approval'}
+                                      {reviewObj.reviewer_name ? ` • ${reviewObj.reviewer_name}` : ''}
+                                    </span>
+                                    <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                                      {reviewObj.reviewed_at ? new Date(reviewObj.reviewed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                                    </span>
+                                  </div>
+                                  {reviewObj.comments && (
+                                    <p style={{ margin: '0 0 6px', color: '#f8fafc', lineHeight: 1.5 }}>
+                                      <strong>Review Feedback:</strong> {reviewObj.comments}
+                                    </p>
+                                  )}
+                                  {reviewObj.instructions && (
+                                    <p style={{ margin: '0 0 6px', color: '#fed7aa', lineHeight: 1.5 }}>
+                                      <strong>Correction Instructions:</strong> {reviewObj.instructions}
+                                    </p>
+                                  )}
+                                  {Array.isArray(reviewObj.correction_checklist) && reviewObj.correction_checklist.length > 0 && (
+                                    <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(249,115,22,0.25)' }}>
+                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fdba74', textTransform: 'uppercase' }}>Correction Checklist:</span>
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                                        {reviewObj.correction_checklist.map((chk, idx) => (
+                                          <span key={chk.id || idx} style={{
+                                            padding: '2px 8px',
+                                            borderRadius: '4px',
+                                            fontSize: '0.72rem',
+                                            backgroundColor: chk.done ? 'rgba(16,185,129,0.2)' : 'rgba(249,115,22,0.2)',
+                                            color: chk.done ? '#34d399' : '#fdba74',
+                                            border: `1px solid ${chk.done ? 'rgba(16,185,129,0.4)' : 'rgba(249,115,22,0.4)'}`
+                                          }}>
+                                            {chk.done ? '✓ ' : '☐ '}{chk.text}
+                                          </span>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+
                             {/* If Employee Submitted */}
                             {task.submission_notes && (
                               <div style={{
@@ -11352,18 +11827,34 @@ const loadReimbursements = async (empId) => {
                                   </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedPerformanceTask(task);
-                                    setScorecardModalMode('view');
-                                    setIsScorecardModalOpen(true);
-                                  }}
-                                  className="btn btn-primary"
-                                  style={{ padding: '6px 16px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                                >
-                                  <Award size={16} /> View & Print Official Scorecard
-                                </button>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                  {rev.history.length > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedReviewTask(task);
+                                        setReviewModalInitialTab('history');
+                                        setIsReviewModalOpen(true);
+                                      }}
+                                      className="btn btn-secondary"
+                                      style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(139,92,246,0.4)', color: '#c4b5fd' }}
+                                    >
+                                      <History size={14} /> Review History ({rev.history.length})
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedPerformanceTask(task);
+                                      setScorecardModalMode('view');
+                                      setIsScorecardModalOpen(true);
+                                    }}
+                                    className="btn btn-primary"
+                                    style={{ padding: '6px 16px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+                                  >
+                                    <Award size={16} /> View & Print Official Scorecard
+                                  </button>
+                                </div>
                               </div>
                             )}
 
@@ -11378,6 +11869,21 @@ const loadReimbursements = async (empId) => {
                                     style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px' }}
                                   >
                                     <Clock size={14} /> Start Task
+                                  </button>
+                                )}
+
+                                {(rev.history.length > 0 || isRework || isAwaitingReview) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedReviewTask(task);
+                                      setReviewModalInitialTab('history');
+                                      setIsReviewModalOpen(true);
+                                    }}
+                                    className="btn btn-secondary"
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(139,92,246,0.4)', color: '#c4b5fd' }}
+                                  >
+                                    <History size={14} /> Review History ({rev.history.length})
                                   </button>
                                 )}
 
@@ -11416,9 +11922,18 @@ const loadReimbursements = async (empId) => {
                                     setIsTaskModalOpen(true);
                                   }}
                                   className="btn btn-primary"
-                                  style={{ padding: '6px 16px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '6px' }}
+                                  style={{
+                                    padding: '6px 16px',
+                                    fontSize: '0.82rem',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '6px',
+                                    backgroundColor: isRework ? '#f97316' : undefined,
+                                    borderColor: isRework ? '#f97316' : undefined
+                                  }}
                                 >
-                                  <Send size={15} /> {isSubmitted ? 'Update Submission' : 'Submit Task Deliverable'}
+                                  {isRework ? <RotateCcw size={15} /> : <Send size={15} />}
+                                  {isRework ? 'Correct & Resubmit' : isAwaitingReview ? 'Update Submission' : 'Submit Task Deliverable'}
                                 </button>
                               </div>
                             )}
@@ -11505,10 +12020,15 @@ const loadReimbursements = async (empId) => {
       {isOfferLetterModalOpen && (
         <OfferLetterModal
           isOpen={isOfferLetterModalOpen}
-          onClose={() => setIsOfferLetterModalOpen(false)}
+          onClose={() => {
+            setIsOfferLetterModalOpen(false);
+            setOfferLetterAutoPrint(false);
+          }}
           employee={selectedOfferLetterEmployee}
           offerData={selectedOfferLetterData}
           isHrMode={isOfferLetterHrMode}
+          autoPrint={offerLetterAutoPrint}
+          onAutoPrintHandled={() => setOfferLetterAutoPrint(false)}
           onSaveOfferLetter={handleSaveOfferLetter}
         />
       )}
@@ -11517,11 +12037,16 @@ const loadReimbursements = async (empId) => {
       {isExitLetterModalOpen && (
         <ExitLetterModal
           isOpen={isExitLetterModalOpen}
-          onClose={() => setIsExitLetterModalOpen(false)}
+          onClose={() => {
+            setIsExitLetterModalOpen(false);
+            setExitLetterAutoPrint(false);
+          }}
           employee={selectedExitLetterEmployee}
           letterType={exitLetterType}
           initialData={selectedExitLetterData}
           isHrMode={isExitLetterHrMode}
+          autoPrint={exitLetterAutoPrint}
+          onAutoPrintHandled={() => setExitLetterAutoPrint(false)}
           onSaveSuccess={(payload, docType) => {
             loadAllExitLetters();
             if (activeEmployee?.id) loadEmployeeExitLetters(activeEmployee.id);
@@ -11618,6 +12143,25 @@ const loadReimbursements = async (empId) => {
           onClose={() => setIsComplianceConfigModalOpen(false)}
           config={complianceConfig}
           onSaveConfig={handleSaveComplianceConfig}
+        />
+      )}
+
+      {/* LEAD REVIEW & REVISION MODAL (SHARED FOR LEAD REVIEW + EMPLOYEE READ-ONLY HISTORY) */}
+      {isReviewModalOpen && selectedReviewTask && (
+        <ReviewModal
+          key={`${selectedReviewTask.id}_${selectedReviewTask.status}_${reviewModalInitialTab}_${isReviewModalOpen}`}
+          isOpen={isReviewModalOpen}
+          onClose={() => {
+            setIsReviewModalOpen(false);
+            setSelectedReviewTask(null);
+          }}
+          task={selectedReviewTask}
+          currentUser={leadUser || hrUser || activeEmployee}
+          initialTab={reviewModalInitialTab}
+          onMarkUnderReview={handleMarkUnderReview}
+          onApproveTask={handleApproveTask}
+          onRequestRework={handleRequestRework}
+          onReassignReviewer={handleReassignReviewer}
         />
       )}
     </div>

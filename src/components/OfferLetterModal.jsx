@@ -11,6 +11,8 @@ export const OfferLetterModal = ({
   offerData = null,
   initialOfferData = null,
   isHrMode = false,
+  autoPrint = false,
+  onAutoPrintHandled = null,
   onSaveOfferLetter = null,
   onSaveSuccess = null
 }) => {
@@ -80,6 +82,35 @@ export const OfferLetterModal = ({
       }));
     }
   }, [employee, effectiveOfferData]);
+
+  useEffect(() => {
+    document.body.classList.add('has-offer-letter-modal');
+    return () => {
+      document.body.classList.remove('has-offer-letter-modal');
+    };
+  }, []);
+
+  const handlePrint = () => {
+    const prevTitle = document.title;
+    const safeName = (formData.fullName || employee?.full_name || 'Employee').replace(/[^a-zA-Z0-9]+/g, '_');
+    document.title = `TOSBS_Offer_Letter_${safeName}`;
+    const restore = () => {
+      document.title = prevTitle;
+      window.removeEventListener('afterprint', restore);
+    };
+    window.addEventListener('afterprint', restore);
+    window.print();
+    setTimeout(restore, 1500);
+  };
+
+  useEffect(() => {
+    if (!autoPrint || !isOpen || mode !== 'preview') return;
+    const t = setTimeout(() => {
+      handlePrint();
+      if (onAutoPrintHandled) onAutoPrintHandled();
+    }, 180);
+    return () => clearTimeout(t);
+  }, [autoPrint, isOpen, mode]);
 
   const handleCtcChange = (annual) => {
     const annualVal = Math.round(Number(annual) || 0);
@@ -176,12 +207,8 @@ export const OfferLetterModal = ({
     }
   };
 
-  const handlePrint = () => {
-    window.print();
-  };
-
   return (
-    <div style={{
+    <div className="offer-letter-modal-overlay" style={{
       position: 'fixed',
       top: 0,
       left: 0,
@@ -195,6 +222,53 @@ export const OfferLetterModal = ({
       padding: '1rem',
       overflowY: 'auto'
     }}>
+      <style>{`
+        @media print {
+          @page {
+            size: A4 portrait;
+            margin: 0;
+          }
+          html, body {
+            background: #ffffff !important;
+            background-color: #ffffff !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            height: auto !important;
+            overflow: visible !important;
+          }
+          body.has-offer-letter-modal .app-container {
+            display: block !important;
+            background: #ffffff !important;
+            min-height: 0 !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
+          body.has-offer-letter-modal .app-container > *:not(.offer-letter-modal-overlay) {
+            display: none !important;
+          }
+          body.has-offer-letter-modal .offer-letter-modal-overlay {
+            position: static !important;
+            inset: auto !important;
+            background: #ffffff !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            display: block !important;
+            overflow: visible !important;
+          }
+          body.has-offer-letter-modal .offer-letter-modal-body {
+            width: 100% !important;
+            max-width: none !important;
+            min-height: 0 !important;
+            background: #ffffff !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: none !important;
+            border-radius: 0 !important;
+            box-shadow: none !important;
+          }
+        }
+      `}</style>
       {/* Top Header Bar */}
       <div className="no-print" style={{
         width: '100%',
@@ -304,9 +378,9 @@ export const OfferLetterModal = ({
             onClick={handlePrint}
             className="btn btn-primary"
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', padding: '0.5rem 1rem' }}
-            title="Print or Save as PDF"
+            title="Download as PDF / Print"
           >
-            <Printer size={15} /> <span>Print / Download PDF</span>
+            <Download size={15} /> <span>Download PDF</span>
           </button>
 
           <button
@@ -331,7 +405,7 @@ export const OfferLetterModal = ({
       </div>
 
       {/* Main Content Area */}
-      <div style={{
+      <div className="offer-letter-modal-body" style={{
         width: '100%',
         maxWidth: '920px',
         backgroundColor: '#f3f4f6',

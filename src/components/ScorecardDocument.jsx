@@ -231,6 +231,29 @@ export const ScorecardDocument = ({ data, id = 'tosbs-performance-scorecard-doc'
                 </span>
               </div>
             )}
+            {data.review_metrics && (
+              <div style={{
+                gridColumn: '1 / -1',
+                marginTop: '6px',
+                paddingTop: '8px',
+                borderTop: '1px dashed #d1d5db',
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '14px',
+                fontSize: '11px',
+                color: '#374151'
+              }}>
+                <span><strong>First-Time Approval:</strong> {data.review_metrics.firstTimeApproval || 'Yes'}</span>
+                <span><strong>Revisions:</strong> {data.review_metrics.revisionCycles ?? 0}</span>
+                <span><strong>Review Cycles:</strong> {data.review_metrics.totalReviewCycles ?? 1}</span>
+                {data.review_metrics.avgSubToReviewStr && data.review_metrics.avgSubToReviewStr !== '—' && (
+                  <span><strong>Review Turnaround:</strong> {data.review_metrics.avgSubToReviewStr}</span>
+                )}
+                {data.review_metrics.totalCorrectionStr && data.review_metrics.totalCorrectionStr !== '—' && (
+                  <span><strong>Correction Time:</strong> {data.review_metrics.totalCorrectionStr}</span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Performance Summary Banner */}

@@ -75,6 +75,7 @@ export const DEFAULT_REMINDER_SETTINGS = {
   statutory_days_before: [15, 7, 3, 1],
   overdue_max_reminders: 3,
   overdue_interval_days: 3,
+  review_sla_hours: 48,
   notify_on_assignment: true,
   notify_on_deadline_change: true,
   notify_on_submission_approval: true

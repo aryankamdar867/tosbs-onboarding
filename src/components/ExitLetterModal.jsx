@@ -12,6 +12,8 @@ export const ExitLetterModal = ({
   letterType = 'relieving', // 'relieving' | 'experience'
   initialData = null,
   isHrMode = false,
+  autoPrint = false,
+  onAutoPrintHandled = null,
   onSaveSuccess = null,
 }) => {
   if (!isOpen || !employee) return null;
@@ -133,7 +135,7 @@ export const ExitLetterModal = ({
   const handlePrint = () => {
     const prevTitle = document.title;
     const safeName = (formData.fullName || employee?.full_name || 'Employee').replace(/[^a-zA-Z0-9]+/g, '_');
-    const docLabel = activeType === 'relieving' ? 'Relieving_Letter' : 'Experience_Letter';
+    const docLabel = activeType === 'relieving' ? 'TOSBS_Relieving_Letter' : 'TOSBS_Experience_Letter';
     document.title = `${docLabel}_${safeName}`;
     const restore = () => {
       document.title = prevTitle;
@@ -143,6 +145,15 @@ export const ExitLetterModal = ({
     window.print();
     setTimeout(restore, 1500);
   };
+
+  useEffect(() => {
+    if (!autoPrint || !isOpen || mode !== 'preview') return;
+    const t = setTimeout(() => {
+      handlePrint();
+      if (onAutoPrintHandled) onAutoPrintHandled();
+    }, 180);
+    return () => clearTimeout(t);
+  }, [autoPrint, isOpen, mode, activeType]);
 
   const handleSaveExitLetter = async () => {
     setIsSaving(true);
@@ -456,9 +467,9 @@ export const ExitLetterModal = ({
             onClick={handlePrint}
             className="btn btn-primary"
             style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.82rem', padding: '0.5rem 0.9rem' }}
-            title="Print or Save as PDF"
+            title="Download as PDF / Print"
           >
-            <Printer size={15} /> Print / PDF
+            <Download size={15} /> Download PDF
           </button>
 
           <button

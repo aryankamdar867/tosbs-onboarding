@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { X, CheckCircle, AlertCircle, Plus, Send, Clock, User, Calendar, Tag, FileText, CheckSquare } from 'lucide-react';
 import supabase from '../lib/supabaseClient';
+import {
+  AUTHORIZED_REVIEWER_NAMES,
+  canEmployeeSubmitTask,
+  normalizeTaskReview,
+  buildEmployeeSubmissionPayload
+} from '../utils/reviewHelpers';
 
 export const TaskModal = ({
   isOpen,
@@ -30,10 +36,20 @@ export const TaskModal = ({
   const [description, setDescription] = useState(task?.description || '');
   const [estimatedHours, setEstimatedHours] = useState(task?.estimated_hours || '8');
   const [assignedBy, setAssignedBy] = useState(task?.assigned_by || currentUser?.name || 'Task Lead');
+  const [reviewerName, setReviewerName] = useState(
+    task?.review?.current_reviewer || task?.compliance?.reviewing_lead || task?.assigned_by || currentUser?.name || 'Task Lead'
+  );
 
-  // Form State for Employee Submission
+  // Form State for Employee Submission / Resubmission
+  const normReview = normalizeTaskReview(task);
+  const isReworkResubmit = task?.status === 'rework_required';
   const [submissionNotes, setSubmissionNotes] = useState(task?.submission_notes || '');
   const [deliverableUrl, setDeliverableUrl] = useState(task?.deliverable_url || '');
+  const [reworkChecklist, setReworkChecklist] = useState(() =>
+    Array.isArray(task?.review?.active_rework?.correction_checklist)
+      ? task.review.active_rework.correction_checklist.map(c => ({ ...c }))
+      : []
+  );
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -63,9 +79,29 @@ export const TaskModal = ({
       const preservedCompliance = task?.compliance
         ? {
             ...task.compliance,
-            internal_target_date: dueDate || task.compliance.internal_target_date
+            internal_target_date: dueDate || task.compliance.internal_target_date,
+            reviewing_lead: reviewerName.trim() || task.compliance.reviewing_lead
           }
         : null;
+
+      const preservedReview = task?.review
+        ? {
+            ...task.review,
+            current_reviewer: reviewerName.trim() || task.review.current_reviewer
+          }
+        : {
+            current_reviewer: reviewerName.trim() || assignedBy.trim() || currentUser?.name || 'Task Lead',
+            review_status: 'not_submitted',
+            submission_count: 0,
+            revision_count: 0,
+            first_time_approved: null,
+            approved_at: null,
+            approved_by: null,
+            review_started_at: null,
+            active_rework: null,
+            history: [],
+            sla_reminder_log: { sent_keys: [] }
+          };
 
       const taskPayload = {
         id: taskId,
@@ -88,6 +124,7 @@ export const TaskModal = ({
         completed_at: task?.completed_at || null,
         scorecard: task?.scorecard || null,
         client_delay: task?.client_delay || null,
+        review: preservedReview,
         ...(task?.is_compliance || preservedCompliance ? { is_compliance: true, compliance: preservedCompliance } : {}),
         updated_at: now
       };
@@ -137,9 +174,13 @@ export const TaskModal = ({
     }
   };
 
-  // Handle Employee Task Submission
+  // Handle Employee Task Submission / Resubmission
   const handleSubmitTask = async (e) => {
     e.preventDefault();
+    if (!canEmployeeSubmitTask(currentUser, task)) {
+      setErrorMsg('Unauthorized: Only the assigned employee can submit or resubmit this task.');
+      return;
+    }
     if (!submissionNotes.trim()) {
       setErrorMsg('Please enter your completion summary/notes before submitting.');
       return;
@@ -151,14 +192,14 @@ export const TaskModal = ({
 
     try {
       const now = new Date().toISOString();
-      const updatedTaskPayload = {
-        ...task,
-        status: 'submitted',
-        submission_notes: submissionNotes.trim(),
-        deliverable_url: deliverableUrl.trim(),
-        submitted_at: now,
-        updated_at: now
-      };
+      const updatedTaskPayload = buildEmployeeSubmissionPayload({
+        task,
+        submissionNotes,
+        deliverableUrl,
+        correctionChecklist: reworkChecklist,
+        submittedBy: currentUser?.full_name || currentUser?.name || task.employee_name,
+        now
+      });
 
       if (task.doc_id) {
         const { error: updErr } = await supabase
@@ -171,22 +212,32 @@ export const TaskModal = ({
         if (updErr) throw updErr;
       }
 
-      if (task?.is_compliance || task?.compliance) {
-        try {
-          const leadTarget = task.compliance?.reviewing_lead || task.assigned_by || 'Lead';
-          await supabase.from('notifications').insert({
-            employee_id: null,
-            title: `📋 Compliance Task Submitted — ${task.compliance?.client_name || task.title}`,
-            message: `${task.employee_name || 'Employee'} submitted "${task.title}" (${task.compliance?.category || task.category}) for review by ${leadTarget}. <!--LEAD_ONLY:${leadTarget}-->`,
-            is_announcement: false,
-            created_at: now
-          });
-        } catch (notifErr) {
-          console.error('Failed to insert compliance submission notification:', notifErr);
-        }
+      // Send deduplicated Lead notification for both ordinary & compliance submissions/resubmissions
+      try {
+        const leadTarget = updatedTaskPayload.review?.current_reviewer || task.compliance?.reviewing_lead || task.assigned_by || 'Lead';
+        const isResub = updatedTaskPayload.status === 'resubmitted';
+        const isComp = Boolean(task?.is_compliance || task?.compliance);
+        const subNum = updatedTaskPayload.review?.submission_count || 1;
+        await supabase.from('notifications').insert({
+          employee_id: null,
+          title: isResub
+            ? `🔄 Task Resubmitted (#${subNum}) — ${task.compliance?.client_name || task.title}`
+            : isComp
+            ? `📋 Compliance Task Submitted — ${task.compliance?.client_name || task.title}`
+            : `📋 Task Submitted for Review — ${task.title}`,
+          message: `${task.employee_name || 'Employee'} ${isResub ? 'corrected and resubmitted' : 'submitted'} "${task.title}" (Submission #${subNum}) for review by ${leadTarget}. <!--LEAD_ONLY:${leadTarget}-->`,
+          is_announcement: false,
+          created_at: now
+        });
+      } catch (notifErr) {
+        console.error('Failed to insert submission notification:', notifErr);
       }
 
-      setSuccessMsg('Task submitted successfully! Lead will review and evaluate your deliverables.');
+      setSuccessMsg(
+        updatedTaskPayload.status === 'resubmitted'
+          ? 'Corrected deliverable resubmitted for lead review!'
+          : 'Task submitted successfully! Lead will review your deliverable.'
+      );
       onTaskSaved(updatedTaskPayload);
       setTimeout(() => {
         onClose();
@@ -250,10 +301,14 @@ export const TaskModal = ({
             </div>
             <div>
               <h2 style={{ fontSize: '1.15rem', margin: 0, fontWeight: 700 }}>
-                {isSubmitMode ? 'Submit Completed Task' : isEditMode ? 'Edit Assigned Task' : 'Assign New Task'}
+                {isSubmitMode ? (isReworkResubmit ? 'Correct & Resubmit Task' : 'Submit Completed Task') : isEditMode ? 'Edit Assigned Task' : 'Assign New Task'}
               </h2>
               <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
-                {isSubmitMode ? 'Send deliverable to your manager to evaluate & issue your scorecard' : 'TOSBS Task Management System'}
+                {isSubmitMode
+                  ? isReworkResubmit
+                    ? 'Address reviewer feedback below and resubmit for review'
+                    : 'Send deliverable to your reviewing lead for review & approval'
+                  : 'TOSBS Task Management System'}
               </p>
             </div>
           </div>
@@ -321,7 +376,13 @@ export const TaskModal = ({
                   <span>•</span>
                   <span>Due: <strong style={{ color: '#fff' }}>{task.due_date}</strong></span>
                   <span>•</span>
-                  <span>Assigned By: <strong style={{ color: '#fff' }}>{task.assigned_by || 'Task Lead'}</strong></span>
+                  <span>Reviewer: <strong style={{ color: '#fff' }}>{normReview?.current_reviewer || task.assigned_by || 'Task Lead'}</strong></span>
+                  {(normReview?.revision_count || 0) > 0 && (
+                    <>
+                      <span>•</span>
+                      <span>Revisions: <strong style={{ color: '#fbbf24' }}>{normReview.revision_count}</strong></span>
+                    </>
+                  )}
                 </div>
                 {task.description && (
                   <p style={{ margin: '8px 0 0', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
@@ -329,6 +390,64 @@ export const TaskModal = ({
                   </p>
                 )}
               </div>
+
+              {/* Active Rework Feedback & Checklist (when returned for corrections) */}
+              {isReworkResubmit && task.review?.active_rework && (
+                <div style={{
+                  padding: '1rem',
+                  backgroundColor: 'rgba(245,158,11,0.1)',
+                  border: '1px solid rgba(245,158,11,0.4)',
+                  borderRadius: '10px',
+                  marginBottom: '1.25rem'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase' }}>
+                      ↩ Rework Requested by {task.review.active_rework.requested_by || 'Reviewer'}
+                    </span>
+                    <span style={{ fontSize: '0.72rem', color: '#fde68a' }}>
+                      {task.review.active_rework.requested_at ? new Date(task.review.active_rework.requested_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                    </span>
+                  </div>
+                  <p style={{ margin: '0 0 6px', fontSize: '0.84rem', color: '#fef3c7' }}>
+                    <strong>Correction Reason:</strong> {task.review.active_rework.reason}
+                  </p>
+                  {task.review.active_rework.instructions && (
+                    <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#fde68a' }}>
+                      <strong>Instructions:</strong> {task.review.active_rework.instructions}
+                    </p>
+                  )}
+                  {reworkChecklist.length > 0 && (
+                    <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(245,158,11,0.25)' }}>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#fde68a', marginBottom: '6px' }}>
+                        Mark Correction Checklist Items Complete:
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        {reworkChecklist.map((chk) => (
+                          <label key={chk.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#fff', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(chk.done)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setReworkChecklist(prev =>
+                                  prev.map(item =>
+                                    item.id === chk.id
+                                      ? { ...item, done: checked, done_at: checked ? new Date().toISOString() : null }
+                                      : item
+                                  )
+                                );
+                              }}
+                            />
+                            <span style={{ textDecoration: chk.done ? 'line-through' : 'none', color: chk.done ? '#34d399' : '#fef3c7' }}>
+                              {chk.text}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="form-group" style={{ marginBottom: '1.25rem' }}>
                 <label className="form-label">
@@ -367,7 +486,7 @@ export const TaskModal = ({
                   className="btn btn-primary"
                   style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
-                  <Send size={16} /> {isLoading ? 'Submitting...' : (task?.assigned_by ? `Submit to ${task.assigned_by}` : 'Submit Deliverable')}
+                  <Send size={16} /> {isLoading ? 'Submitting...' : isReworkResubmit ? `Resubmit for Review` : (normReview?.current_reviewer ? `Submit to ${normReview.current_reviewer}` : 'Submit Deliverable')}
                 </button>
               </div>
             </form>
@@ -480,16 +599,33 @@ export const TaskModal = ({
                 />
               </div>
 
-              {/* Assigned By */}
-              <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-                <label className="form-label">Assigned By</label>
-                <input
-                  type="text"
-                  className="form-input"
-                  value={assignedBy}
-                  onChange={(e) => setAssignedBy(e.target.value)}
-                  placeholder="e.g. Amar, Ruchi, Riya, or HR Admin"
-                />
+              {/* Assigned By & Default Reviewer */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1.5rem' }}>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Assigned By</label>
+                  <input
+                    type="text"
+                    className="form-input"
+                    value={assignedBy}
+                    onChange={(e) => setAssignedBy(e.target.value)}
+                    placeholder="e.g. Amar, Ruchi, Riya, or HR Admin"
+                  />
+                </div>
+                <div className="form-group" style={{ marginBottom: 0 }}>
+                  <label className="form-label">Reviewing Lead</label>
+                  <select
+                    className="form-input"
+                    value={reviewerName}
+                    onChange={(e) => setReviewerName(e.target.value)}
+                  >
+                    {AUTHORIZED_REVIEWER_NAMES.map(r => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                    {!AUTHORIZED_REVIEWER_NAMES.includes(reviewerName) && (
+                      <option value={reviewerName}>{reviewerName}</option>
+                    )}
+                  </select>
+                </div>
               </div>
 
               {/* Actions */}

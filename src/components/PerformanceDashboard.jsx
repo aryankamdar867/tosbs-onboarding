@@ -3,7 +3,7 @@ import {
   Users, CheckSquare, Clock, FileText, CheckCircle2,
   Star, Plus, Search, Eye, Edit3, Trash2, LogOut,
   Target, Award, TrendingUp, Filter, RefreshCw, Send, AlertCircle,
-  Calendar, Bell
+  Calendar, Bell, History, UserCheck
 } from 'lucide-react';
 import ComplianceCalendarView from './ComplianceCalendarView';
 import {
@@ -11,6 +11,12 @@ import {
   formatDisplayDate,
   getTodayISTString
 } from '../utils/complianceHelpers';
+import {
+  normalizeTaskReview,
+  computeDashboardReviewMetrics,
+  REVIEWABLE_STATUSES,
+  AUTHORIZED_REVIEWER_NAMES
+} from '../utils/reviewHelpers';
 
 export const PerformanceDashboard = ({
   leadUser,
@@ -24,6 +30,8 @@ export const PerformanceDashboard = ({
   onOpenTaskModal,
   onOpenScorecardModal,
   onOpenDelayModal,
+  onOpenReviewModal = () => {},
+  onMarkUnderReview = () => {},
   onOpenCalendarModal = () => {},
   onOpenConfigModal = () => {},
   onDeleteCalendarEntry = () => {},
@@ -38,15 +46,25 @@ export const PerformanceDashboard = ({
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
+  const [reviewerFilter, setReviewerFilter] = useState('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [dateFromFilter, setDateFromFilter] = useState('');
+  const [dateToFilter, setDateToFilter] = useState('');
+  const [renderNowMs] = useState(() => Date.now());
 
-  // Helper to check if task belongs to this lead
+  // Helper to check if task belongs to this lead (creator or designated reviewer)
   const isMyTask = (t) => {
     if (!leadUser) return true;
     if (leadUser.id === 'hr') return true; // HR can view all tasks or HR-assigned
     const assignedBy = (t.assigned_by || '').toLowerCase().trim();
+    const reviewer = (t.review?.current_reviewer || t.compliance?.reviewing_lead || '').toLowerCase().trim();
     const leadName = (leadUser.name || '').toLowerCase().trim();
     const leadUserVal = (leadUser.username || '').toLowerCase().trim();
-    return assignedBy.includes(leadName) || assignedBy.includes(leadUserVal);
+    return (
+      assignedBy.includes(leadName) ||
+      assignedBy.includes(leadUserVal) ||
+      (reviewer && (reviewer.includes(leadName) || reviewer.includes(leadUserVal)))
+    );
   };
 
   // Filter tasks based on activeTab, search, and filters
@@ -55,7 +73,7 @@ export const PerformanceDashboard = ({
     if (activeTab === 'my_tasks') {
       if (!isMyTask(t)) return false;
     } else if (activeTab === 'awaiting_review') {
-      if (t.status !== 'submitted') return false;
+      if (!REVIEWABLE_STATUSES.includes(t.status)) return false;
       if (leadUser?.id !== 'hr' && !isMyTask(t)) return false;
     } else if (activeTab === 'blocked_client_docs') {
       if (t.status !== 'waiting_client_docs') return false;
@@ -73,6 +91,22 @@ export const PerformanceDashboard = ({
     // Employee filter
     if (employeeFilter !== 'all' && t.employee_id !== employeeFilter) return false;
 
+    // Reviewer filter
+    if (reviewerFilter !== 'all') {
+      const taskReviewer = (t.review?.current_reviewer || t.compliance?.reviewing_lead || t.assigned_by || '').toLowerCase();
+      if (!taskReviewer.includes(reviewerFilter.toLowerCase())) return false;
+    }
+
+    // Category filter
+    if (categoryFilter !== 'all' && (t.category || 'General') !== categoryFilter) return false;
+
+    // Date range filter (checks submitted_at / due_date / assigned_at)
+    if (dateFromFilter || dateToFilter) {
+      const refDate = (t.submitted_at || t.completed_at || t.due_date || t.assigned_at || '').slice(0, 10);
+      if (dateFromFilter && (!refDate || refDate < dateFromFilter)) return false;
+      if (dateToFilter && (!refDate || refDate > dateToFilter)) return false;
+    }
+
     // Search query
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -82,7 +116,9 @@ export const PerformanceDashboard = ({
       const code = (t.employee_code || '').toLowerCase();
       const cat = (t.category || '').toLowerCase();
       const assigned = (t.assigned_by || '').toLowerCase();
-      if (!title.includes(q) && !desc.includes(q) && !emp.includes(q) && !code.includes(q) && !cat.includes(q) && !assigned.includes(q)) {
+      const client = (t.compliance?.client_name || '').toLowerCase();
+      const revName = (t.review?.current_reviewer || '').toLowerCase();
+      if (!title.includes(q) && !desc.includes(q) && !emp.includes(q) && !code.includes(q) && !cat.includes(q) && !assigned.includes(q) && !client.includes(q) && !revName.includes(q)) {
         return false;
       }
     }
@@ -93,7 +129,7 @@ export const PerformanceDashboard = ({
   // Counters
   const myTasksList = performanceTasks.filter(isMyTask);
   const myTasksCount = myTasksList.length;
-  const myAwaitingCount = myTasksList.filter(t => t.status === 'submitted').length;
+  const myAwaitingCount = myTasksList.filter(t => REVIEWABLE_STATUSES.includes(t.status)).length;
   const myInProgCount = myTasksList.filter(t => t.status === 'in_progress').length;
   const myBlockedCount = myTasksList.filter(t => t.status === 'waiting_client_docs').length;
   const myCompletedCount = myTasksList.filter(t => t.status === 'completed' && t.scorecard).length;
@@ -104,6 +140,24 @@ export const PerformanceDashboard = ({
     : 0;
 
   const allScorecardsList = performanceTasks.filter(t => t.scorecard);
+  const uniqueCategories = Array.from(new Set(performanceTasks.map(t => t.category || 'General'))).sort();
+
+  const scopedForReviewMetrics = performanceTasks.filter((t) => {
+    if (activeTab !== 'all_tasks' && leadUser?.id !== 'hr' && !isMyTask(t)) return false;
+    if (employeeFilter !== 'all' && t.employee_id !== employeeFilter) return false;
+    if (reviewerFilter !== 'all') {
+      const taskReviewer = (t.review?.current_reviewer || t.compliance?.reviewing_lead || t.assigned_by || '').toLowerCase();
+      if (!taskReviewer.includes(reviewerFilter.toLowerCase())) return false;
+    }
+    if (categoryFilter !== 'all' && (t.category || 'General') !== categoryFilter) return false;
+    if (dateFromFilter || dateToFilter) {
+      const refDate = (t.submitted_at || t.completed_at || t.due_date || t.assigned_at || '').slice(0, 10);
+      if (dateFromFilter && (!refDate || refDate < dateFromFilter)) return false;
+      if (dateToFilter && (!refDate || refDate > dateToFilter)) return false;
+    }
+    return true;
+  });
+  const reviewMetrics = computeDashboardReviewMetrics(scopedForReviewMetrics);
 
   // Compliance summary counters scoped to current lead (or firm-wide for HR)
   const todayStr = getTodayISTString();
@@ -249,7 +303,7 @@ export const PerformanceDashboard = ({
             }}
           >
             <FileText size={18} />
-            <span style={{ flex: 1 }}>Awaiting Scorecard</span>
+            <span style={{ flex: 1 }}>Awaiting Review</span>
             {myAwaitingCount > 0 && (
               <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#ef4444', color: '#fff' }}>
                 {myAwaitingCount}
@@ -644,12 +698,16 @@ export const PerformanceDashboard = ({
           <div className="glass-card" style={{
             padding: '1.25rem',
             border: myAwaitingCount > 0 ? '1.5px solid rgba(139,92,246,0.6)' : undefined,
-            backgroundColor: myAwaitingCount > 0 ? 'rgba(139,92,246,0.08)' : undefined
-          }}>
+            backgroundColor: myAwaitingCount > 0 ? 'rgba(139,92,246,0.08)' : undefined,
+            cursor: 'pointer'
+          }}
+          onClick={() => setActiveTab('awaiting_review')}
+          title="Click to open Lead Review queue"
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Awaiting Scorecard</p>
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Awaiting Review</p>
                   {myAwaitingCount > 0 && <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#a78bfa' }} />}
                 </div>
                 <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#c4b5fd' }}>{myAwaitingCount}</h3>
@@ -687,6 +745,53 @@ export const PerformanceDashboard = ({
           </div>
         </div>
 
+        {/* Lead Review & Revision Workflow Metrics Strip */}
+        <div className="glass-card" style={{
+          padding: '1rem 1.25rem',
+          marginBottom: '1.25rem',
+          border: '1px solid rgba(139,92,246,0.28)',
+          background: 'linear-gradient(135deg, rgba(139,92,246,0.08) 0%, rgba(15,23,42,0.4) 100%)'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              🔍 Lead Review & Revision Pipeline Metrics
+            </span>
+            <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+              Reflects current employee / reviewer / category / date filters
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '0.75rem' }}>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Awaiting Review</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#c4b5fd' }}>{reviewMetrics.awaitingReview}</div>
+            </div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Under Review</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#38bdf8' }}>{reviewMetrics.underReview}</div>
+            </div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Rework Required</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fb923c' }}>{reviewMetrics.reworkRequired}</div>
+            </div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Approved This Month</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#10b981' }}>{reviewMetrics.approvedThisMonth}</div>
+            </div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>First-Time Approval Rate</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fbbf24' }}>
+                {reviewMetrics.firstTimeApprovalRate !== null ? `${reviewMetrics.firstTimeApprovalRate}%` : '—'}
+              </div>
+            </div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Avg Review Turnaround</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#e2e8f0' }}>
+                {reviewMetrics.avgTurnaroundStr || '—'}
+              </div>
+            </div>
+          </div>
+        </div>
+
         {/* Filter & Search Bar */}
         <div className="glass-card" style={{ padding: '1.25rem', marginBottom: '1.5rem' }}>
           <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -694,7 +799,7 @@ export const PerformanceDashboard = ({
               <Search size={16} style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-muted)' }} />
               <input
                 type="text"
-                placeholder="Search deliverables, employee, or instructions..."
+                placeholder="Search deliverables, client, reviewer, or employee..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="form-input"
@@ -706,7 +811,7 @@ export const PerformanceDashboard = ({
               className="form-input"
               value={employeeFilter}
               onChange={(e) => setEmployeeFilter(e.target.value)}
-              style={{ width: 'auto', minWidth: '170px' }}
+              style={{ width: 'auto', minWidth: '165px' }}
             >
               <option value="all">All Employees</option>
               {employees.map(emp => (
@@ -718,16 +823,43 @@ export const PerformanceDashboard = ({
 
             <select
               className="form-input"
+              value={reviewerFilter}
+              onChange={(e) => setReviewerFilter(e.target.value)}
+              style={{ width: 'auto', minWidth: '145px' }}
+            >
+              <option value="all">All Reviewers</option>
+              {AUTHORIZED_REVIEWER_NAMES.map(name => (
+                <option key={name} value={name}>Reviewer: {name}</option>
+              ))}
+            </select>
+
+            <select
+              className="form-input"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              style={{ width: 'auto', minWidth: '145px' }}
+            >
+              <option value="all">All Categories</option>
+              {uniqueCategories.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
+            </select>
+
+            <select
+              className="form-input"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ width: 'auto', minWidth: '150px' }}
+              style={{ width: 'auto', minWidth: '165px' }}
             >
               <option value="all">All Statuses</option>
               <option value="assigned">Assigned</option>
               <option value="in_progress">In Progress</option>
               <option value="waiting_client_docs">⏳ Blocked (Client Docs)</option>
-              <option value="submitted">Awaiting Scorecard</option>
-              <option value="completed">Completed & Evaluated</option>
+              <option value="submitted">📤 Submitted for Review</option>
+              <option value="under_review">🔎 Under Review</option>
+              <option value="rework_required">↩️ Rework Required</option>
+              <option value="resubmitted">🔄 Resubmitted</option>
+              <option value="completed">✅ Approved / Completed</option>
             </select>
 
             <select
@@ -743,13 +875,34 @@ export const PerformanceDashboard = ({
               <option value="low">☕ Low</option>
             </select>
 
-            {(searchQuery || employeeFilter !== 'all' || statusFilter !== 'all' || priorityFilter !== 'all') && (
+            <input
+              type="date"
+              className="form-input"
+              value={dateFromFilter}
+              onChange={(e) => setDateFromFilter(e.target.value)}
+              style={{ width: 'auto', minWidth: '135px' }}
+              title="From date (submission / target / due)"
+            />
+            <input
+              type="date"
+              className="form-input"
+              value={dateToFilter}
+              onChange={(e) => setDateToFilter(e.target.value)}
+              style={{ width: 'auto', minWidth: '135px' }}
+              title="To date (submission / target / due)"
+            />
+
+            {(searchQuery || employeeFilter !== 'all' || reviewerFilter !== 'all' || categoryFilter !== 'all' || statusFilter !== 'all' || priorityFilter !== 'all' || dateFromFilter || dateToFilter) && (
               <button
                 onClick={() => {
                   setSearchQuery('');
                   setEmployeeFilter('all');
+                  setReviewerFilter('all');
+                  setCategoryFilter('all');
                   setStatusFilter('all');
                   setPriorityFilter('all');
+                  setDateFromFilter('');
+                  setDateToFilter('');
                 }}
                 className="btn btn-secondary"
                 style={{ padding: '6px 12px', fontSize: '0.78rem' }}
@@ -894,11 +1047,24 @@ export const PerformanceDashboard = ({
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 {visibleTasks.map((task) => {
+                  const rev = normalizeTaskReview(task);
+                  const latestSub = rev.history?.length ? rev.history[rev.history.length - 1] : null;
+                  const latestDecision = [...(rev.history || [])].reverse().find(h => h.decision === 'approved' || h.decision === 'rework_required') || null;
                   const isSubmitted = task.status === 'submitted';
+                  const isUnderReview = task.status === 'under_review';
+                  const isRework = task.status === 'rework_required';
+                  const isResubmitted = task.status === 'resubmitted';
+                  const isAwaitingReview = REVIEWABLE_STATUSES.includes(task.status);
                   const isCompleted = task.status === 'completed';
                   const isInProgress = task.status === 'in_progress';
                   const isAssigned = task.status === 'assigned';
                   const isBlocked = task.status === 'waiting_client_docs';
+                  const reviewSlaHours = Number(complianceConfig?.reminder_settings?.review_sla_hours || 48);
+                  const subRefTime = task.submitted_at || latestSub?.submitted_at;
+                  const pendingSinceMs = isAwaitingReview && subRefTime
+                    ? (renderNowMs - new Date(subRefTime).getTime())
+                    : 0;
+                  const isReviewSlaBreached = isAwaitingReview && pendingSinceMs >= reviewSlaHours * 3600 * 1000;
 
                   const prio = (task.priority || 'medium').toLowerCase();
                   const prioBadge = prio === 'urgent'
@@ -919,8 +1085,10 @@ export const PerformanceDashboard = ({
                         padding: '1.35rem',
                         border: isBlocked
                           ? '1.5px solid rgba(245,158,11,0.5)'
-                          : isSubmitted
-                          ? '1.5px solid rgba(139,92,246,0.45)'
+                          : isRework
+                          ? '1.5px solid rgba(249,115,22,0.55)'
+                          : isAwaitingReview
+                          ? '1.5px solid rgba(139,92,246,0.5)'
                           : isCompleted
                           ? '1px solid rgba(16,185,129,0.35)'
                           : '1px solid var(--border-color)',
@@ -978,6 +1146,12 @@ export const PerformanceDashboard = ({
                                 ? 'rgba(245,158,11,0.2)'
                                 : isCompleted
                                 ? 'rgba(16,185,129,0.15)'
+                                : isRework
+                                ? 'rgba(249,115,22,0.2)'
+                                : isUnderReview
+                                ? 'rgba(14,165,233,0.2)'
+                                : isResubmitted
+                                ? 'rgba(168,85,247,0.22)'
                                 : isSubmitted
                                 ? 'rgba(139,92,246,0.18)'
                                 : isInProgress
@@ -987,14 +1161,55 @@ export const PerformanceDashboard = ({
                                 ? '#f59e0b'
                                 : isCompleted
                                 ? '#10b981'
+                                : isRework
+                                ? '#fb923c'
+                                : isUnderReview
+                                ? '#38bdf8'
+                                : isResubmitted
+                                ? '#d8b4fe'
                                 : isSubmitted
                                 ? '#a78bfa'
                                 : isInProgress
                                 ? '#f59e0b'
                                 : '#38bdf8'
                             }}>
-                              {isBlocked ? '⏳ Blocked (Client Docs)' : isCompleted ? '✓ Completed & Evaluated' : isSubmitted ? '⏳ Submitted (Scorecard Ready)' : isInProgress ? '⚙️ In Progress' : '📌 Assigned'}
+                              {isBlocked ? '⏳ Blocked (Client Docs)'
+                                : isCompleted ? '✓ Approved / Completed'
+                                : isUnderReview ? '🔎 Under Review'
+                                : isResubmitted ? '🔄 Resubmitted for Review'
+                                : isRework ? '↩️ Rework Required'
+                                : isSubmitted ? '📤 Submitted for Review'
+                                : isInProgress ? '⚙️ In Progress'
+                                : '📌 Assigned'}
                             </span>
+
+                            {rev.revision_count > 0 && (
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                backgroundColor: 'rgba(249,115,22,0.16)',
+                                color: '#fdba74',
+                                border: '1px solid rgba(249,115,22,0.3)'
+                              }}>
+                                🔄 Revisions: {rev.revision_count}
+                              </span>
+                            )}
+
+                            {isReviewSlaBreached && (
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontSize: '0.72rem',
+                                fontWeight: 700,
+                                backgroundColor: 'rgba(239,68,68,0.2)',
+                                color: '#fca5a5',
+                                border: '1px solid rgba(239,68,68,0.35)'
+                              }}>
+                                ⏰ Review SLA &gt;{reviewSlaHours}h
+                              </span>
+                            )}
 
                             {isBlocked ? (
                               <span style={{
@@ -1038,7 +1253,7 @@ export const PerformanceDashboard = ({
                           backgroundColor: 'rgba(255,255,255,0.02)',
                           borderRadius: '8px',
                           border: '1px solid rgba(255,255,255,0.06)',
-                          minWidth: '190px',
+                          minWidth: '205px',
                           fontSize: '0.78rem'
                         }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
@@ -1052,6 +1267,9 @@ export const PerformanceDashboard = ({
                           </div>
                           <div style={{ borderTop: '1px solid rgba(255,255,255,0.04)', paddingTop: '4px', marginTop: '4px', color: 'var(--color-text-secondary)' }}>
                             Assigned By: <strong style={{ color: '#fff' }}>{task.assigned_by || leadUser?.name}</strong>
+                          </div>
+                          <div style={{ color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                            Reviewer: <strong style={{ color: '#c4b5fd' }}>{rev.current_reviewer || task.compliance?.reviewing_lead || task.assigned_by || leadUser?.name}</strong>
                           </div>
                           <div style={{ color: 'var(--color-text-secondary)', marginTop: '2px' }}>
                             Due Date: <strong style={{ color: isOverdue ? '#ef4444' : '#fff' }}>{task.due_date}</strong>
@@ -1170,6 +1388,68 @@ export const PerformanceDashboard = ({
                         </div>
                       )}
 
+                      {/* Latest Lead Review / Rework Status Banner */}
+                      {(isRework || latestDecision) && (() => {
+                        const reviewObj = isRework && rev.active_rework
+                          ? {
+                              decision: 'rework_required',
+                              reviewer_name: rev.active_rework.requested_by,
+                              reviewed_at: rev.active_rework.requested_at,
+                              comments: rev.active_rework.reason,
+                              instructions: rev.active_rework.instructions,
+                              correction_checklist: rev.active_rework.correction_checklist
+                            }
+                          : {
+                              decision: latestDecision?.decision,
+                              reviewer_name: latestDecision?.reviewed_by,
+                              reviewed_at: latestDecision?.reviewed_at,
+                              comments: latestDecision?.review_comments,
+                              instructions: latestDecision?.instructions,
+                              correction_checklist: latestDecision?.correction_checklist
+                            };
+                        const isApprovedBanner = reviewObj.decision === 'approved';
+                        return (
+                          <div style={{
+                            padding: '10px 14px',
+                            backgroundColor: isApprovedBanner ? 'rgba(16,185,129,0.08)' : 'rgba(249,115,22,0.1)',
+                            borderRadius: '8px',
+                            border: isApprovedBanner ? '1px solid rgba(16,185,129,0.3)' : '1px solid rgba(249,115,22,0.4)',
+                            fontSize: '0.8rem'
+                          }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '4px' }}>
+                              <span style={{ fontWeight: 800, color: isApprovedBanner ? '#34d399' : '#fb923c', textTransform: 'uppercase', fontSize: '0.72rem' }}>
+                                {isApprovedBanner ? '✅ Lead Review Approved' : '↩️ Rework Requested by Lead'}
+                                {reviewObj.reviewer_name ? ` • By ${reviewObj.reviewer_name}` : ''}
+                              </span>
+                              <span style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+                                {reviewObj.reviewed_at ? new Date(reviewObj.reviewed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+                              </span>
+                            </div>
+                            {reviewObj.comments && (
+                              <p style={{ margin: '0 0 4px', color: '#f1f5f9', lineHeight: 1.45 }}>
+                                {reviewObj.comments}
+                              </p>
+                            )}
+                            {Array.isArray(reviewObj.correction_checklist) && reviewObj.correction_checklist.length > 0 && (
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                                {reviewObj.correction_checklist.map((chk, idx) => (
+                                  <span key={chk.id || idx} style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '4px',
+                                    fontSize: '0.72rem',
+                                    backgroundColor: chk.done ? 'rgba(16,185,129,0.18)' : 'rgba(249,115,22,0.18)',
+                                    color: chk.done ? '#34d399' : '#fdba74',
+                                    border: `1px solid ${chk.done ? 'rgba(16,185,129,0.35)' : 'rgba(249,115,22,0.35)'}`
+                                  }}>
+                                    {chk.done ? '✓ ' : '☐ '}{chk.text}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {/* Employee Submission Handover Notes (if submitted or completed) */}
                       {task.submission_notes && (
                         <div style={{
@@ -1265,8 +1545,11 @@ export const PerformanceDashboard = ({
                             <option value="assigned">Status: Assigned</option>
                             <option value="in_progress">Status: In Progress</option>
                             <option value="waiting_client_docs">Status: Blocked (Client Docs)</option>
-                            <option value="submitted">Status: Submitted</option>
-                            <option value="completed">Status: Completed</option>
+                            <option value="submitted">Status: Submitted for Review</option>
+                            <option value="under_review">Status: Under Review</option>
+                            <option value="rework_required">Status: Rework Required</option>
+                            <option value="resubmitted">Status: Resubmitted</option>
+                            <option value="completed" disabled={!isCompleted}>Status: Approved / Completed (via Review)</option>
                           </select>
 
                           <button
@@ -1287,14 +1570,60 @@ export const PerformanceDashboard = ({
                             <Clock size={12} /> {isBlocked ? 'Manage Delay' : 'Log Delay'}
                           </button>
 
+                          {(rev.history.length > 0 || isRework || isAwaitingReview || isCompleted) && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenReviewModal(task, 'history')}
+                              className="btn btn-secondary"
+                              style={{ padding: '4px 8px', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '4px', borderColor: 'rgba(139,92,246,0.35)', color: '#c4b5fd' }}
+                              title="Inspect Immutable Submission & Review Audit Timeline"
+                            >
+                              <History size={12} /> Review History ({rev.history.length})
+                            </button>
+                          )}
+
                           <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
                             Assigned {new Date(task.assigned_at || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                           </span>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                          {/* Prominent Scorecard Button for Lead */}
-                          {isSubmitted || !task.scorecard ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          {/* Quick Mark Under Review + Prominent Lead Review Button */}
+                          {isAwaitingReview && !isUnderReview && (
+                            <button
+                              type="button"
+                              onClick={() => onMarkUnderReview(task)}
+                              className="btn btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: '0.76rem', display: 'flex', alignItems: 'center', gap: '4px', borderColor: 'rgba(56,189,248,0.45)', color: '#38bdf8' }}
+                              title="Mark as Under Review and claim review lock"
+                            >
+                              <Eye size={13} /> Mark Under Review
+                            </button>
+                          )}
+
+                          {isAwaitingReview && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenReviewModal(task, 'review')}
+                              className="btn btn-primary"
+                              style={{
+                                padding: '5px 14px',
+                                fontSize: '0.8rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                backgroundColor: '#8b5cf6',
+                                borderColor: '#8b5cf6',
+                                color: '#fff',
+                                fontWeight: 700
+                              }}
+                            >
+                              <UserCheck size={14} /> Review Submission
+                            </button>
+                          )}
+
+                          {/* Prominent Scorecard Button for Lead (Unlocked on Approval) */}
+                          {isCompleted && !task.scorecard ? (
                             <button
                               type="button"
                               onClick={() => onOpenScorecardModal(task, 'evaluate')}
@@ -1305,14 +1634,14 @@ export const PerformanceDashboard = ({
                                 display: 'flex',
                                 alignItems: 'center',
                                 gap: '5px',
-                                backgroundColor: isSubmitted ? 'var(--color-orange)' : undefined,
-                                color: isSubmitted ? '#000' : undefined,
+                                backgroundColor: 'var(--color-orange)',
+                                color: '#000',
                                 fontWeight: 700
                               }}
                             >
-                              <Star size={14} /> {task.scorecard ? 'Update Scorecard' : 'Fill Scorecard'}
+                              <Star size={14} /> Fill Scorecard
                             </button>
-                          ) : (
+                          ) : task.scorecard ? (
                             <button
                               type="button"
                               onClick={() => onOpenScorecardModal(task, 'evaluate')}
@@ -1321,6 +1650,16 @@ export const PerformanceDashboard = ({
                               title="Edit Scorecard"
                             >
                               <Edit3 size={13} /> Edit Scorecard
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onOpenScorecardModal(task, 'evaluate')}
+                              className="btn btn-secondary"
+                              style={{ padding: '5px 10px', fontSize: '0.76rem', display: 'flex', alignItems: 'center', gap: '4px', opacity: 0.72 }}
+                              title="Final Scorecard requires Lead Review approval first"
+                            >
+                              <Star size={13} /> Scorecard Locked
                             </button>
                           )}
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Award, Printer, CheckCircle, Edit3, Star, AlertCircle, TrendingUp, User, Calendar, FileText } from 'lucide-react';
 import ScorecardDocument from './ScorecardDocument';
 import supabase from '../lib/supabaseClient';
+import { computeTaskReviewMetrics, canReviewTask } from '../utils/reviewHelpers';
 
 export const ScorecardModal = ({
   isOpen,
@@ -14,6 +15,8 @@ export const ScorecardModal = ({
   if (!isOpen || !task) return null;
 
   const existingScorecard = task.scorecard || null;
+  const reviewMetrics = computeTaskReviewMetrics(task);
+  const isTaskApproved = task.status === 'completed' || task.review?.review_status === 'approved' || Boolean(existingScorecard);
   const [mode, setMode] = useState(initialMode === 'evaluate' || !existingScorecard ? 'evaluate' : 'view');
   const [activeTab, setActiveTab] = useState('summary'); // 'summary' or 'document'
   const [isSaving, setIsSaving] = useState(false);
@@ -76,6 +79,15 @@ export const ScorecardModal = ({
   };
 
   const handleSaveScorecard = async () => {
+    if (!canReviewTask(currentUser, task)) {
+      setSaveError('Unauthorized: Only authorized leads/admins can issue scorecards.');
+      return;
+    }
+    if (!isTaskApproved) {
+      setSaveError('Lead Approval Required: Please approve the task submission through the Review workflow before issuing the official scorecard.');
+      return;
+    }
+
     setIsSaving(true);
     setSaveError('');
     setSaveSuccessMsg('');
@@ -104,6 +116,7 @@ export const ScorecardModal = ({
         strengths: strengths.trim(),
         improvements: improvements.trim(),
         remarks: remarks.trim(),
+        review_metrics: reviewMetrics,
         client_delay_exempted_hours: (() => {
           let h = Number(task.client_delay?.total_blocked_hours || 0);
           if (task.client_delay?.current_delay?.reported_at) {
@@ -207,7 +220,8 @@ export const ScorecardModal = ({
     designation: task.employee_position || task.position,
     category: task.category,
     assignedDate: task.assigned_at,
-    completedDate: task.completed_at || task.submitted_at
+    completedDate: task.completed_at || task.submitted_at,
+    review_metrics: task.scorecard.review_metrics || reviewMetrics
   } : {
     taskTitle: task.title,
     employeeName: task.employee_name,
@@ -224,7 +238,8 @@ export const ScorecardModal = ({
     gradeLabel: gradeInfo.label,
     strengths: strengths,
     improvements: improvements,
-    remarks: remarks
+    remarks: remarks,
+    review_metrics: reviewMetrics
   };
 
   return (
@@ -490,6 +505,59 @@ export const ScorecardModal = ({
                 );
               })()}
 
+              {/* Lead Review & Revision Workflow Metrics */}
+              {!isTaskApproved && (
+                <div style={{
+                  padding: '10px 14px',
+                  backgroundColor: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.4)',
+                  borderRadius: '8px',
+                  marginBottom: '1rem',
+                  fontSize: '0.82rem',
+                  color: '#fca5a5'
+                }}>
+                  <strong>⚠️ Approval Required First:</strong> This task has not been approved yet (status: <strong>{task.status}</strong>). Approve it in the Lead Review console before issuing the final scorecard.
+                </div>
+              )}
+
+              <div style={{
+                padding: '12px 14px',
+                backgroundColor: 'rgba(59, 130, 246, 0.08)',
+                border: '1px solid rgba(59, 130, 246, 0.28)',
+                borderRadius: '10px',
+                marginBottom: '1.25rem',
+                fontSize: '0.8rem'
+              }}>
+                <div style={{ fontWeight: 700, color: '#93c5fd', textTransform: 'uppercase', fontSize: '0.72rem', marginBottom: '8px' }}>
+                  Review & Revision Lifecycle Metrics
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '0.65rem', marginBottom: '8px' }}>
+                  <div>
+                    <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.7rem' }}>First-Time Approval</span>
+                    <strong style={{ color: reviewMetrics.firstTimeApproval === 'Yes' ? '#34d399' : '#fbbf24' }}>{reviewMetrics.firstTimeApproval}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.7rem' }}>Revision Cycles</span>
+                    <strong style={{ color: '#fff' }}>{reviewMetrics.revisionCycles}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.7rem' }}>Total Review Cycles</span>
+                    <strong style={{ color: '#fff' }}>{reviewMetrics.totalReviewCycles}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.7rem' }}>Sub → Review Time</span>
+                    <strong style={{ color: '#7dd3fc' }}>{reviewMetrics.avgSubToReviewStr}</strong>
+                  </div>
+                  <div>
+                    <span style={{ color: '#94a3b8', display: 'block', fontSize: '0.7rem' }}>Correction Time</span>
+                    <strong style={{ color: '#cbd5e1' }}>{reviewMetrics.totalCorrectionStr}</strong>
+                  </div>
+                </div>
+                <div style={{ fontSize: '0.74rem', color: '#cbd5e1', lineHeight: 1.4, borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '6px' }}>
+                  ℹ️ <strong>Fair Scoring Policy:</strong> Do not automatically deduct marks merely because a task required revision—evaluate based on the nature and quality of final corrections.
+                </div>
+              </div>
+
               {/* Live Score Banner */}
               <div style={{
                 display: 'flex',
@@ -651,9 +719,9 @@ export const ScorecardModal = ({
                 <button
                   type="button"
                   onClick={handleSaveScorecard}
-                  disabled={isSaving}
+                  disabled={isSaving || !isTaskApproved}
                   className="btn btn-primary"
-                  style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '170px', justifyContent: 'center' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: '170px', justifyContent: 'center', opacity: !isTaskApproved ? 0.55 : 1 }}
                 >
                   {isSaving ? 'Saving Scorecard...' : (
                     <>
