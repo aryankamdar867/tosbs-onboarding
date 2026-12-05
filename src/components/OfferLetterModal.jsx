@@ -3,6 +3,11 @@ import { X, Printer, Download, Edit3, Eye, CheckCircle2, Save, FileText, Mail, L
 import OfferLetterDocument from './OfferLetterDocument';
 import supabase from '../lib/supabaseClient';
 import { sendOfferLetterEmail } from '../utils/letterEmailService';
+import {
+  resolveEmployeeCode,
+  resolveEmployeeName,
+  syncOfferLetterWithEmployee
+} from '../utils/letterHelpers';
 
 export const OfferLetterModal = ({
   isOpen,
@@ -31,8 +36,9 @@ export const OfferLetterModal = ({
   const defaultLetterDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' }).replace(/ /g, '.');
 
   const [formData, setFormData] = useState({
-    candidateCode: employee.short_code || employee.employee_code || (employee.invite_token ? `TOSBS${employee.invite_token.slice(-3).toUpperCase()}` : 'TOSBS01'),
-    fullName: employee.full_name || '',
+    candidateCode: resolveEmployeeCode(employee),
+    fullName: resolveEmployeeName(employee),
+    candidateName: resolveEmployeeName(employee),
     designation: employee.position || employee.job_title || 'Software Engineer',
     department: employee.department || 'Operations',
     joiningDate: employee.date_of_joining || employee.dob || new Date().toISOString().split('T')[0],
@@ -49,31 +55,42 @@ export const OfferLetterModal = ({
   const effectiveOfferData = offerData || initialOfferData;
 
   useEffect(() => {
+    const empCode = resolveEmployeeCode(employee);
+    const empName = resolveEmployeeName(employee);
     if (effectiveOfferData) {
-      const annual = Number(effectiveOfferData.annualCtc) || (Number(effectiveOfferData.monthlyCtc) ? effectiveOfferData.monthlyCtc * 12 : 600000);
-      const monthly = Number(effectiveOfferData.monthlyCtc) || Math.round(annual / 12);
+      const synced = syncOfferLetterWithEmployee(employee, effectiveOfferData);
+      const annual = Number(synced.annualCtc) || (Number(synced.monthlyCtc) ? synced.monthlyCtc * 12 : 600000);
+      const monthly = Number(synced.monthlyCtc) || Math.round(annual / 12);
 
-      setFormData(prev => ({
-        ...prev,
-        ...effectiveOfferData,
+      setFormData({
+        candidateCode: empCode || synced.candidateCode || 'TOSBS01',
+        fullName: empName || synced.fullName || synced.candidateName || '',
+        candidateName: empName || synced.candidateName || synced.fullName || '',
+        designation: synced.designation || employee?.position || employee?.job_title || 'Software Engineer',
+        department: synced.department || employee?.department || 'Operations',
+        joiningDate: synced.joiningDate || employee?.date_of_joining || employee?.dob || new Date().toISOString().split('T')[0],
+        location: synced.location || synced.workLocation || 'Pune',
+        reportingTo: synced.reportingTo || synced.reportingManager || 'Amar Talwar',
+        probationPeriod: synced.probationPeriod || '3 months',
+        includeTds: synced.includeTds !== undefined ? Boolean(synced.includeTds) : false,
         annualCtc: annual,
         monthlyCtc: monthly,
-        probationPeriod: effectiveOfferData.probationPeriod || prev.probationPeriod || '3 months',
-        includeTds: effectiveOfferData.includeTds !== undefined ? effectiveOfferData.includeTds : prev.includeTds,
-        fullName: effectiveOfferData.fullName || effectiveOfferData.candidateName || prev.fullName,
-        candidateCode: effectiveOfferData.candidateCode || prev.candidateCode,
-        location: effectiveOfferData.location || effectiveOfferData.workLocation || prev.location,
-        reportingTo: effectiveOfferData.reportingTo || effectiveOfferData.reportingManager || prev.reportingTo,
-      }));
+        letterDate: synced.letterDate || defaultLetterDate,
+        salaryBreakdown: synced.salaryBreakdown || null,
+        ...synced,
+        fullName: empName || synced.fullName || synced.candidateName || '',
+        candidateName: empName || synced.candidateName || synced.fullName || '',
+        candidateCode: empCode || synced.candidateCode || 'TOSBS01',
+      });
     } else if (employee) {
-      const candidateCode = employee.short_code || employee.employee_code || (employee.invite_token ? `TOSBS${employee.invite_token.slice(-3).toUpperCase()}` : 'TOSBS01');
       const monthly = employee.monthly_ctc || 50000;
       const annual = employee.annual_ctc || monthly * 12;
 
       setFormData(prev => ({
         ...prev,
-        candidateCode,
-        fullName: employee.full_name || prev.fullName,
+        candidateCode: empCode,
+        fullName: empName,
+        candidateName: empName,
         designation: employee.position || employee.job_title || prev.designation,
         department: employee.department || prev.department,
         joiningDate: employee.date_of_joining || prev.joiningDate,
@@ -130,6 +147,9 @@ export const OfferLetterModal = ({
     try {
       const payload = {
         ...formData,
+        fullName: (formData.fullName || resolveEmployeeName(employee)).trim(),
+        candidateName: (formData.fullName || resolveEmployeeName(employee)).trim(),
+        candidateCode: (formData.candidateCode || resolveEmployeeCode(employee)).trim().toUpperCase(),
         employee_id: employee.id,
         generated_at: new Date().toISOString(),
         generated_by: 'HR Admin'

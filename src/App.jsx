@@ -49,6 +49,11 @@ import {
   isEmployeeEligibleForAttendanceSheet,
   isEmployeeEligibleForSalarySheet
 } from './utils/accountStatus';
+import {
+  resolveEmployeeCode,
+  syncOfferLetterWithEmployee,
+  syncExitLetterWithEmployee
+} from './utils/letterHelpers';
 import { saveAs } from "file-saver";
 import {
   Users, UserCheck, ShieldAlert, Award,
@@ -4838,7 +4843,7 @@ const loadReimbursements = async (empId) => {
     setIsOfferLetterHrMode(true);
     const existing = offerLettersMap[emp.id];
     if (existing && existing.data) {
-      setSelectedOfferLetterData(existing.data);
+      setSelectedOfferLetterData(syncOfferLetterWithEmployee(emp, existing.data));
     } else {
       let details = null;
       try {
@@ -4855,9 +4860,11 @@ const loadReimbursements = async (empId) => {
         }
       } catch (e) {}
 
+      const cleanName = (emp.full_name || '').trim();
       setSelectedOfferLetterData({
-        candidateName: emp.full_name || '',
-        candidateCode: emp.short_code || ('TOSBS-' + (emp.id ? emp.id.slice(0, 4).toUpperCase() : '001')),
+        fullName: cleanName,
+        candidateName: cleanName,
+        candidateCode: resolveEmployeeCode(emp),
         designation: emp.position || emp.designation || 'Associate',
         department: emp.department || 'Operations',
         workLocation: details?.current_address || 'Gurugram, Haryana',
@@ -4879,8 +4886,9 @@ const loadReimbursements = async (empId) => {
   const handleSaveOfferLetter = async (savedData) => {
     if (!selectedOfferLetterEmployee) return;
     try {
-      const safeName = (selectedOfferLetterEmployee.full_name || 'Employee').replace(/[^a-zA-Z0-9]/g, '_');
+      const safeName = (selectedOfferLetterEmployee.full_name || 'Employee').trim().replace(/[^a-zA-Z0-9]/g, '_');
       const fileName = `TOSBS_Offer_Letter_${safeName}.pdf`;
+      const payloadToSave = syncOfferLetterWithEmployee(selectedOfferLetterEmployee, savedData);
 
       const { data: existingDocs } = await supabase
         .from('employee_documents')
@@ -4893,7 +4901,7 @@ const loadReimbursements = async (empId) => {
           .from('employee_documents')
           .update({
             file_name: fileName,
-            file_url: JSON.stringify(savedData),
+            file_url: JSON.stringify(payloadToSave),
             uploaded_at: new Date().toISOString()
           })
           .eq('id', existingDocs[0].id);
@@ -4905,7 +4913,7 @@ const loadReimbursements = async (empId) => {
             employee_id: selectedOfferLetterEmployee.id,
             document_type: 'offer_letter',
             file_name: fileName,
-            file_url: JSON.stringify(savedData),
+            file_url: JSON.stringify(payloadToSave),
             uploaded_at: new Date().toISOString()
           });
         if (error) throw error;
@@ -4963,7 +4971,7 @@ const loadReimbursements = async (empId) => {
 
   const handleDirectDownloadOfferLetter = (emp, letterData) => {
     setSelectedOfferLetterEmployee(emp);
-    setSelectedOfferLetterData(letterData);
+    setSelectedOfferLetterData(syncOfferLetterWithEmployee(emp, letterData));
     setIsOfferLetterHrMode(false);
     setOfferLetterAutoPrint(true);
     setIsOfferLetterModalOpen(true);
@@ -4977,7 +4985,7 @@ const loadReimbursements = async (empId) => {
 
     const existing = type === 'relieving' ? relievingLettersMap[emp.id] : experienceLettersMap[emp.id];
     if (existing && existing.data) {
-      setSelectedExitLetterData(existing.data);
+      setSelectedExitLetterData(syncExitLetterWithEmployee(emp, existing.data));
     } else {
       let resignationRec = null;
       try {
@@ -5035,8 +5043,8 @@ const loadReimbursements = async (empId) => {
       const resDate = resignationRec?.resignation_date || resignationRec?.created_at;
 
       setSelectedExitLetterData({
-        candidateCode: emp.short_code || emp.employee_code || (emp.id ? `TOSBS${emp.id.slice(0, 4).toUpperCase()}` : 'TOSBS20'),
-        fullName: emp.full_name || '',
+        candidateCode: resolveEmployeeCode(emp),
+        fullName: (emp.full_name || '').trim(),
         designation: emp.position || emp.job_title || 'Associate',
         department: emp.department || 'Operations',
         joiningDate: type === 'experience' ? (doj ? formatDateDash(doj) : '24-Nov-2025') : (doj ? formatDateSlash(doj) : '24/November/2025'),
@@ -5053,7 +5061,7 @@ const loadReimbursements = async (empId) => {
 
   const handleDirectDownloadExitLetter = (emp, type, letterData) => {
     setSelectedExitLetterEmployee(emp);
-    setSelectedExitLetterData(letterData);
+    setSelectedExitLetterData(syncExitLetterWithEmployee(emp, letterData));
     setExitLetterType(type);
     setIsExitLetterHrMode(false);
     setExitLetterAutoPrint(true);
@@ -5061,8 +5069,9 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleSendOfferLetterEmailDirect = async (emp, letterData) => {
+    const syncedData = syncOfferLetterWithEmployee(emp, letterData);
     const key = `offer_${emp.id}`;
-    const targetEmail = emp.email || letterData?.email;
+    const targetEmail = emp.email || syncedData?.email;
     if (!targetEmail) {
       alert('This employee does not have an email address on file.');
       return;
@@ -5071,7 +5080,7 @@ const loadReimbursements = async (empId) => {
 
     setEmailSendingMap(prev => ({ ...prev, [key]: true }));
     try {
-      const res = await sendOfferLetterEmail(emp, letterData);
+      const res = await sendOfferLetterEmail(emp, syncedData);
       if (res.success) {
         alert(`✓ Official Offer Letter successfully delivered to ${targetEmail}!`);
       } else {
@@ -7211,6 +7220,7 @@ const loadReimbursements = async (empId) => {
                   const q = offerLetterSearch.toLowerCase();
                   const matchesSearch = (emp.full_name || '').toLowerCase().includes(q) ||
                     (emp.short_code || '').toLowerCase().includes(q) ||
+                    resolveEmployeeCode(emp).toLowerCase().includes(q) ||
                     (emp.position || '').toLowerCase().includes(q) ||
                     (emp.email || '').toLowerCase().includes(q);
                   if (!matchesSearch) return false;
@@ -7400,7 +7410,7 @@ const loadReimbursements = async (empId) => {
                                   </td>
                                   <td>
                                     <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-orange)', backgroundColor: 'rgba(200,146,42,0.1)', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85rem' }}>
-                                      {emp.short_code || (letter?.data?.candidateCode) || '—'}
+                                      {resolveEmployeeCode(emp)}
                                     </span>
                                   </td>
                                   <td>
@@ -7474,7 +7484,7 @@ const loadReimbursements = async (empId) => {
                                             onClick={() => {
                                               setOfferLetterAutoPrint(false);
                                               setSelectedOfferLetterEmployee(emp);
-                                              setSelectedOfferLetterData(letter.data);
+                                              setSelectedOfferLetterData(syncOfferLetterWithEmployee(emp, letter.data));
                                               setIsOfferLetterHrMode(false);
                                               setIsOfferLetterModalOpen(true);
                                             }}
@@ -7530,6 +7540,7 @@ const loadReimbursements = async (empId) => {
                   const q = relievingLetterSearch.toLowerCase();
                   const matchesSearch = (emp.full_name || '').toLowerCase().includes(q) ||
                     (emp.short_code || '').toLowerCase().includes(q) ||
+                    resolveEmployeeCode(emp).toLowerCase().includes(q) ||
                     (emp.position || '').toLowerCase().includes(q) ||
                     (emp.email || '').toLowerCase().includes(q);
                   if (!matchesSearch) return false;
@@ -7719,7 +7730,7 @@ const loadReimbursements = async (empId) => {
                                   </td>
                                   <td>
                                     <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-orange)', backgroundColor: 'rgba(200,146,42,0.1)', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85rem' }}>
-                                      {emp.short_code || (letter?.data?.candidateCode) || '—'}
+                                      {resolveEmployeeCode(emp)}
                                     </span>
                                   </td>
                                   <td>
@@ -7846,6 +7857,7 @@ const loadReimbursements = async (empId) => {
                   const q = experienceLetterSearch.toLowerCase();
                   const matchesSearch = (emp.full_name || '').toLowerCase().includes(q) ||
                     (emp.short_code || '').toLowerCase().includes(q) ||
+                    resolveEmployeeCode(emp).toLowerCase().includes(q) ||
                     (emp.position || '').toLowerCase().includes(q) ||
                     (emp.email || '').toLowerCase().includes(q);
                   if (!matchesSearch) return false;
@@ -8035,7 +8047,7 @@ const loadReimbursements = async (empId) => {
                                   </td>
                                   <td>
                                     <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-orange)', backgroundColor: 'rgba(200,146,42,0.1)', padding: '2px 8px', borderRadius: '4px', fontSize: '0.85rem' }}>
-                                      {emp.short_code || (letter?.data?.candidateCode) || '—'}
+                                      {resolveEmployeeCode(emp)}
                                     </span>
                                   </td>
                                   <td>
@@ -10958,8 +10970,9 @@ const loadReimbursements = async (empId) => {
                     <div style={{ display: 'flex', gap: '0.75rem' }}>
                       <button
                         onClick={() => {
+                          setOfferLetterAutoPrint(false);
                           setSelectedOfferLetterEmployee(activeEmployee);
-                          setSelectedOfferLetterData(myOfferLetter.data);
+                          setSelectedOfferLetterData(syncOfferLetterWithEmployee(activeEmployee, myOfferLetter.data));
                           setIsOfferLetterHrMode(false);
                           setIsOfferLetterModalOpen(true);
                         }}
@@ -10969,13 +10982,7 @@ const loadReimbursements = async (empId) => {
                         <Eye size={16} /> Fullscreen View
                       </button>
                       <button
-                        onClick={() => {
-                          setSelectedOfferLetterEmployee(activeEmployee);
-                          setSelectedOfferLetterData(myOfferLetter.data);
-                          setIsOfferLetterHrMode(false);
-                          setIsOfferLetterModalOpen(true);
-                          setTimeout(() => { window.print(); }, 400);
-                        }}
+                        onClick={() => handleDirectDownloadOfferLetter(activeEmployee, myOfferLetter.data)}
                         className="btn btn-primary"
                         style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
                       >
@@ -10985,7 +10992,9 @@ const loadReimbursements = async (empId) => {
                   )}
                 </div>
 
-                {myOfferLetter?.data ? (
+                {myOfferLetter?.data ? (() => {
+                  const syncedMyOffer = syncOfferLetterWithEmployee(activeEmployee, myOfferLetter.data);
+                  return (
                   <div>
                     {/* Summary Info Banner */}
                     <div className="glass-card" style={{ padding: '1.25rem', marginBottom: '1.5rem', background: 'linear-gradient(135deg, rgba(200,146,42,0.08), rgba(200,146,42,0.02))', border: '1px solid rgba(200,146,42,0.2)' }}>
@@ -10993,25 +11002,25 @@ const loadReimbursements = async (empId) => {
                         <div>
                           <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Candidate Code</p>
                           <p style={{ margin: '3px 0 0', fontSize: '1rem', fontWeight: 800, color: 'var(--color-orange)', fontFamily: 'monospace' }}>
-                            {myOfferLetter.data.candidateCode || activeEmployee.short_code}
+                            {syncedMyOffer.candidateCode || resolveEmployeeCode(activeEmployee)}
                           </p>
                         </div>
                         <div>
                           <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Designation</p>
                           <p style={{ margin: '3px 0 0', fontSize: '0.95rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-                            {myOfferLetter.data.designation || activeEmployee.position}
+                            {syncedMyOffer.designation || activeEmployee.position}
                           </p>
                         </div>
                         <div>
                           <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Annual CTC</p>
                           <p style={{ margin: '3px 0 0', fontSize: '1.1rem', fontWeight: 800, color: 'var(--color-success)' }}>
-                            ₹{Number(myOfferLetter.data.annualCtc || 0).toLocaleString('en-IN')}
+                            ₹{Number(syncedMyOffer.annualCtc || 0).toLocaleString('en-IN')}
                           </p>
                         </div>
                         <div>
                           <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>Joining Date</p>
                           <p style={{ margin: '3px 0 0', fontSize: '0.95rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                            {myOfferLetter.data.joiningDate}
+                            {syncedMyOffer.joiningDate}
                           </p>
                         </div>
                       </div>
@@ -11019,10 +11028,11 @@ const loadReimbursements = async (empId) => {
 
                     {/* Embedded 5-Page Document Preview */}
                     <div style={{ maxHeight: '750px', overflowY: 'auto', padding: '1rem', backgroundColor: '#525659', borderRadius: '12px', border: '1px solid var(--border-color)', boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.2)' }}>
-                      <OfferLetterDocument data={myOfferLetter.data} />
+                      <OfferLetterDocument data={syncedMyOffer} />
                     </div>
                   </div>
-                ) : isNewJoiner(activeEmployee) ? (
+                  );
+                })() : isNewJoiner(activeEmployee) ? (
                   <div className="glass-card" style={{ textAlign: 'center', padding: '4rem 2rem', maxWidth: '650px', margin: '2rem auto' }}>
                     <div style={{ width: '64px', height: '64px', borderRadius: '50%', backgroundColor: 'rgba(200,146,42,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1.5rem' }}>
                       <FileText size={32} color="#c8922a" />
@@ -12167,6 +12177,7 @@ const loadReimbursements = async (empId) => {
       {/* OFFER LETTER MODAL */}
       {isOfferLetterModalOpen && (
         <OfferLetterModal
+          key={`${selectedOfferLetterEmployee?.id || 'none'}_${isOfferLetterHrMode ? 'hr' : 'view'}_${offerLetterAutoPrint ? 'dl' : 'open'}`}
           isOpen={isOfferLetterModalOpen}
           onClose={() => {
             setIsOfferLetterModalOpen(false);
@@ -12184,6 +12195,7 @@ const loadReimbursements = async (empId) => {
       {/* EXIT LETTER MODAL (RELIEVING & EXPERIENCE) */}
       {isExitLetterModalOpen && (
         <ExitLetterModal
+          key={`${selectedExitLetterEmployee?.id || 'none'}_${exitLetterType}_${isExitLetterHrMode ? 'hr' : 'view'}_${exitLetterAutoPrint ? 'dl' : 'open'}`}
           isOpen={isExitLetterModalOpen}
           onClose={() => {
             setIsExitLetterModalOpen(false);

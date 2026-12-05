@@ -4,8 +4,8 @@ import { numberToWordsIndian } from '../utils/numberToWords';
 export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => {
   if (!data) return null;
 
-  const candidateCode = data.candidateCode || data.candidate_code || 'TOSBS01';
-  const fullName = data.fullName || data.candidateName || data.full_name || 'Employee Name';
+  const candidateCode = String(data.candidateCode || data.candidate_code || 'TOSBS01').trim();
+  const fullName = String(data.fullName || data.candidateName || data.full_name || 'Employee Name').trim();
   const designation = data.designation || data.position || 'Software Engineer';
   const department = data.department || 'Operations';
   const joiningDate = data.joiningDate || data.date_of_joining || '2026-10-01';

@@ -4,6 +4,11 @@ import RelievingLetterDocument from './RelievingLetterDocument';
 import ExperienceLetterDocument from './ExperienceLetterDocument';
 import supabase from '../lib/supabaseClient';
 import { sendRelievingLetterEmail, sendExperienceLetterEmail } from '../utils/letterEmailService';
+import {
+  resolveEmployeeCode,
+  resolveEmployeeName,
+  syncExitLetterWithEmployee
+} from '../utils/letterHelpers';
 
 export const ExitLetterModal = ({
   isOpen,
@@ -72,8 +77,8 @@ export const ExitLetterModal = ({
   };
 
   const [formData, setFormData] = useState({
-    candidateCode: employee.short_code || employee.employee_code || (employee.id ? `TOSBS${employee.id.slice(0, 4).toUpperCase()}` : 'TOSBS20'),
-    fullName: employee.full_name || '',
+    candidateCode: resolveEmployeeCode(employee),
+    fullName: resolveEmployeeName(employee),
     designation: employee.position || employee.job_title || 'Associate',
     department: employee.department || 'Operations',
     joiningDate: employee.date_of_joining ? formatDateSlash(employee.date_of_joining) : '24/November/2025',
@@ -91,22 +96,25 @@ export const ExitLetterModal = ({
   }, [letterType]);
 
   useEffect(() => {
+    const empCode = resolveEmployeeCode(employee);
+    const empName = resolveEmployeeName(employee);
     if (initialData) {
+      const synced = syncExitLetterWithEmployee(employee, initialData);
       setFormData(prev => ({
         ...prev,
-        ...initialData,
-        candidateCode: initialData.candidateCode || initialData.employeeCode || prev.candidateCode,
-        fullName: initialData.fullName || initialData.employeeName || prev.fullName,
-        designation: initialData.designation || initialData.position || prev.designation,
-        joiningDate: initialData.joiningDate || prev.joiningDate,
-        lastWorkingDay: initialData.lastWorkingDay || prev.lastWorkingDay,
-        resignationDate: initialData.resignationDate || prev.resignationDate,
-        pronoun: initialData.pronoun || prev.pronoun,
-        letterDate: initialData.letterDate || prev.letterDate,
-        signatoryTitle: initialData.signatoryTitle || prev.signatoryTitle || 'Manager – Human Resource',
+        ...synced,
+        candidateCode: empCode || synced.candidateCode || prev.candidateCode,
+        fullName: empName || synced.fullName || synced.employeeName || prev.fullName,
+        designation: synced.designation || synced.position || prev.designation,
+        joiningDate: synced.joiningDate || prev.joiningDate,
+        lastWorkingDay: synced.lastWorkingDay || prev.lastWorkingDay,
+        resignationDate: synced.resignationDate || prev.resignationDate,
+        pronoun: synced.pronoun || prev.pronoun,
+        letterDate: synced.letterDate || prev.letterDate,
+        signatoryTitle: synced.signatoryTitle || prev.signatoryTitle || 'Manager – Human Resource',
       }));
     } else if (employee) {
-      const code = employee.short_code || employee.employee_code || (employee.id ? `TOSBS${employee.id.slice(0, 4).toUpperCase()}` : 'TOSBS20');
+      const code = empCode;
       const doj = employee.date_of_joining ? formatDateSlash(employee.date_of_joining) : '24/November/2025';
       const lwd = employee.notice_end_date ? formatDateSlash(employee.notice_end_date) : formatDateSlash(new Date());
       const resDate = employee.resignation_date ? formatDateSlash(employee.resignation_date) : formatDateSlash(new Date());
@@ -114,7 +122,7 @@ export const ExitLetterModal = ({
       setFormData(prev => ({
         ...prev,
         candidateCode: code,
-        fullName: employee.full_name || prev.fullName,
+        fullName: empName,
         designation: employee.position || employee.job_title || prev.designation,
         department: employee.department || prev.department,
         joiningDate: doj,
