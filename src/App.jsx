@@ -44,6 +44,11 @@ import {
   sendResignationAcceptanceEmail
 } from './utils/letterEmailService';
 import { escapeHtml } from './utils/escapeHtml.js';
+import {
+  isProfileDeactivated,
+  isEmployeeEligibleForAttendanceSheet,
+  isEmployeeEligibleForSalarySheet
+} from './utils/accountStatus';
 import { saveAs } from "file-saver";
 import {
   Users, UserCheck, ShieldAlert, Award,
@@ -451,6 +456,60 @@ function App() {
   const [hrResignFilter, setHrResignFilter] = useState('all');
   const [hrResignActions, setHrResignActions] = useState({});
 
+  const isEmployeeDeactivated = (profile) => {
+    if (!profile) return false;
+    const latestRes = (hrResignations || []).find(r => r.employee_id === profile.id) || null;
+    return isProfileDeactivated(profile, latestRes);
+  };
+
+  const verifyActiveAccountBeforeLogin = async (profile) => {
+    if (!profile) return { blocked: false };
+    if (isProfileDeactivated(profile)) {
+      return {
+        blocked: true,
+        message: 'Your employee account has been deactivated. Please contact HR for assistance.'
+      };
+    }
+
+    try {
+      const { data: latestRes } = await supabase
+        .from('resignations')
+        .select('id, status, notice_end_date')
+        .eq('employee_id', profile.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestRes) {
+        if (latestRes.status === 'deactivated') {
+          return {
+            blocked: true,
+            message: 'Your account has been deactivated as your notice period and offboarding are complete. Please contact HR for assistance.'
+          };
+        }
+
+        // Enforce 5-day post-notice auto-deactivation at login time too
+        if ((latestRes.status === 'notice_period' || latestRes.status === 'approved') && latestRes.notice_end_date) {
+          const endD = new Date(latestRes.notice_end_date);
+          const autoDeactD = new Date(endD);
+          autoDeactD.setDate(autoDeactD.getDate() + 5);
+          if (istDate() >= istDate(autoDeactD)) {
+            await supabase.from('resignations').update({ status: 'deactivated', deactivated_at: new Date().toISOString() }).eq('id', latestRes.id);
+            await supabase.from('profiles').update({ status: 'resigned' }).eq('id', profile.id);
+            return {
+              blocked: true,
+              message: 'Your notice period has completed and your account has been deactivated. Thank you for your service at TOSBS.'
+            };
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('Could not verify resignation deactivation state during login:', e);
+    }
+
+    return { blocked: false };
+  };
+
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session) return;
@@ -462,9 +521,10 @@ function App() {
       } else {
         const { data } = await supabase.from('profiles').select('*').eq('auth_user_id', session.user.id).single();
         if (data) {
-          if (['resigned', 'deactivated', 'inactive'].includes(data.status)) {
+          const blockCheck = await verifyActiveAccountBeforeLogin(data);
+          if (blockCheck.blocked) {
             await supabase.auth.signOut();
-            alert('Your account has been deactivated as your notice period and offboarding are complete. Please contact HR for any queries.');
+            alert(blockCheck.message);
             return;
           }
           if (['digilocker_verified', 'approved'].includes(data.status)) {
@@ -523,7 +583,7 @@ function App() {
     loadPayrollSnapshots();
   }, []);
 
-  useEffect(() => { if (hrUser) { loadEmployees(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadComplianceData(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
+  useEffect(() => { if (hrUser) { loadEmployees(); loadHrResignations(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadComplianceData(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
 
   useEffect(() => {
     if (activeEmployee?.id) {
@@ -577,6 +637,12 @@ function App() {
 
       if (!profile) {
         setRegError('Invalid or expired Short Code / Invite Token. Please check with HR.');
+        return;
+      }
+
+      const blockCheck = await verifyActiveAccountBeforeLogin(profile);
+      if (blockCheck.blocked) {
+        setRegError(blockCheck.message);
         return;
       }
 
@@ -720,6 +786,13 @@ function App() {
       if (!data) { setShortCodeError('Short code not found. Please check with HR.'); setShortCodeLoading(false); return; }
       if ((data.employee_pin || '').trim() !== pin) { setShortCodeError('Incorrect PIN. Please check with HR.'); setShortCodeLoading(false); return; }
 
+      const blockCheck = await verifyActiveAccountBeforeLogin(data);
+      if (blockCheck.blocked) {
+        setShortCodeError(blockCheck.message);
+        setShortCodeLoading(false);
+        return;
+      }
+
       setActiveEmployee(data);
 
       if (['digilocker_verified', 'approved'].includes(data.status)) {
@@ -775,8 +848,9 @@ function App() {
 
     if (error || !data) { setEmpLoginError('No account found with this email.'); return; }
     if (data.status === 'invited') { setEmpLoginError('Please use your invite link to register first.'); return; }
-    if (['resigned', 'deactivated', 'inactive'].includes(data.status)) {
-      setEmpLoginError('Your account has been deactivated as your notice period and offboarding are complete. Please contact HR for assistance.');
+    const blockCheck = await verifyActiveAccountBeforeLogin(data);
+    if (blockCheck.blocked) {
+      setEmpLoginError(blockCheck.message);
       return;
     }
     if ((data.login_password || '').trim() !== empLoginPassword.trim()) { setEmpLoginError('Incorrect password.'); return; }
@@ -1459,7 +1533,7 @@ function App() {
       console.log('Loading attendance for date:', hrAttendanceDate);
       let query = supabase
         .from('attendance')
-        .select('id, employee_id, date, status, work_type, wfh_reason, check_in_time, check_out_time, work_hours, check_in_distance_m, check_out_distance_m, created_at, profiles(full_name, email, position)')
+        .select('id, employee_id, date, status, work_type, wfh_reason, check_in_time, check_out_time, work_hours, check_in_distance_m, check_out_distance_m, created_at, profiles(id, full_name, email, position, status, role)')
         .eq('date', hrAttendanceDate)
         .order('created_at', { ascending: true });
       if (hrAttendanceEmployee !== 'all') query = query.eq('employee_id', hrAttendanceEmployee);
@@ -1468,8 +1542,32 @@ function App() {
         console.error('Error loading HR attendance:', error);
         return;
       }
-      console.log('Attendance data received:', data);
-      setHrAttendanceData(data || []);
+
+      // Exclude deactivated/offboarded employee accounts from attendance sheet display
+      let resList = hrResignations;
+      if (!resList || resList.length === 0) {
+        try {
+          const { data: resRows } = await supabase
+            .from('resignations')
+            .select('employee_id, status')
+            .eq('status', 'deactivated');
+          resList = resRows || [];
+        } catch (re) {
+          resList = [];
+        }
+      }
+      const resMap = {};
+      (resList || []).forEach(r => {
+        if (r.employee_id) resMap[r.employee_id] = r;
+      });
+
+      const filteredData = (data || []).filter(rec => {
+        const prof = rec.profiles || employees.find(e => e.id === rec.employee_id) || { id: rec.employee_id };
+        return isEmployeeEligibleForAttendanceSheet(prof, resMap[rec.employee_id]);
+      });
+
+      console.log('Attendance data received:', filteredData);
+      setHrAttendanceData(filteredData);
    } catch (err) { console.error('Catch error loading HR attendance:', err); }
   };
 
@@ -1607,7 +1705,7 @@ function App() {
       empList = (profData || []).filter(e => e.role !== 'announcement' && e.status !== 'announcement');
     }
     const activeEmps = (empList || []).filter(
-      e => ['approved', 'digilocker_verified'].includes(e.status) && e.role !== 'hr' && e.role !== 'announcement'
+      e => ['approved', 'digilocker_verified'].includes(e.status) && e.role !== 'hr' && e.role !== 'announcement' && !isEmployeeDeactivated(e)
     );
     if (activeEmps.length === 0) return { markedCount: 0, skippedWorked: 0 };
 
@@ -1862,7 +1960,7 @@ function App() {
 
     try {
       setIsFinalizingPayroll(true);
-      const activeEmps = employees.filter(e => e.status === 'approved' || e.status === 'digilocker_verified');
+      const activeEmps = employees.filter(e => (e.status === 'approved' || e.status === 'digilocker_verified') && !isEmployeeDeactivated(e));
       if (!activeEmps.length) {
         alert('No active employees found to finalize payroll.');
         setIsFinalizingPayroll(false);
@@ -2563,20 +2661,10 @@ function App() {
         leaveMap[l.employee_id].push(l);
       });
 
-      // Task F: Include active approved employees AND resigned employees whose notice end date >= `${salaryMonth}-01`
-      const eligibleEmployees = profiles.filter(p => {
-        if (!p || p.role === 'hr' || p.role === 'announcement') return false;
-        const cfg = configMap[p.id];
-        if (!cfg || !cfg.monthly_ctc || cfg.monthly_ctc <= 0) return false;
-
-        const isResigned = p.status === 'resigned' || (resignMap[p.id] && (resignMap[p.id].status === 'notice_period' || resignMap[p.id].status === 'approved' || resignMap[p.id].status === 'resigned' || resignMap[p.id].status === 'deactivated'));
-        if (isResigned) {
-          const noticeEnd = resignMap[p.id]?.notice_end_date;
-          return Boolean(noticeEnd && noticeEnd >= `${salaryMonth}-01`);
-        }
-
-        return p.status === 'approved' || p.status === 'digilocker_verified';
-      }).sort((a, b) => (a.full_name || '').trim().localeCompare((b.full_name || '').trim()));
+      // Exclude deactivated/offboarded employee accounts and employees without CTC
+      const eligibleEmployees = profiles.filter(p => (
+        isEmployeeEligibleForSalarySheet(p, configMap[p.id], resignMap[p.id], salaryMonth)
+      )).sort((a, b) => (a.full_name || '').trim().localeCompare((b.full_name || '').trim()));
 
       if (eligibleEmployees.length === 0) {
         alert('No eligible employees with salary configuration found for ' + salaryMonth);
@@ -3531,7 +3619,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleDeactivateResignedEmployee = async (resignationId, employeeId) => {
-    if (!confirm('Are you sure you want to deactivate this employee account? They will no longer be able to log in.')) return;
+    if (!confirm('Are you sure you want to deactivate this employee account? They will no longer be able to log in or appear in attendance/salary sheets.')) return;
     try {
       await supabase.from('profiles').update({ status: 'resigned' }).eq('id', employeeId);
       await supabase.from('resignations').update({
@@ -3539,12 +3627,55 @@ const loadReimbursements = async (empId) => {
         deactivated_at: new Date().toISOString(),
       }).eq('id', resignationId);
 
+      if (hrSalaryEmployee === employeeId) {
+        setHrSalaryEmployee('');
+        setSalaryBreakdown(null);
+      }
+      if (hrAttendanceEmployee === employeeId) {
+        setHrAttendanceEmployee('all');
+      }
+
       alert('Employee account has been deactivated successfully.');
-      loadHrResignations();
-      loadEmployees();
+      await Promise.all([loadHrResignations(), loadEmployees()]);
+      loadHrAttendance();
     } catch (err) {
       console.error(err);
       alert('Failed to deactivate account.');
+    }
+  };
+
+  const handleToggleEmployeeActiveStatus = async (emp) => {
+    if (!emp) return;
+    const currentlyDeactivated = isEmployeeDeactivated(emp);
+    const nextStatus = currentlyDeactivated ? 'approved' : 'inactive';
+    const confirmMsg = currentlyDeactivated
+      ? `Reactivate ${emp.full_name}'s account? They will regain login access and appear in attendance and salary sheets.`
+      : `Deactivate ${emp.full_name}'s account? They will be blocked from logging in and removed from attendance and salary sheets.`;
+
+    if (!window.confirm(confirmMsg)) return;
+    try {
+      const { error } = await supabase.from('profiles').update({ status: nextStatus }).eq('id', emp.id);
+      if (error) throw error;
+
+      if (!currentlyDeactivated) {
+        if (hrSalaryEmployee === emp.id) {
+          setHrSalaryEmployee('');
+          setSalaryBreakdown(null);
+        }
+        if (hrAttendanceEmployee === emp.id) {
+          setHrAttendanceEmployee('all');
+        }
+      }
+
+      if (selectedEmp?.id === emp.id) {
+        setSelectedEmp({ ...selectedEmp, status: nextStatus });
+      }
+      await loadEmployees();
+      loadHrAttendance();
+      alert(currentlyDeactivated ? `${emp.full_name}'s account has been reactivated.` : `${emp.full_name}'s account has been deactivated.`);
+    } catch (err) {
+      console.error('Error toggling employee active status:', err);
+      alert('Failed to update employee status: ' + (err.message || 'Unknown error'));
     }
   };
 
@@ -5098,6 +5229,7 @@ const loadReimbursements = async (empId) => {
       digilocker_verified: 'badge-pending',
       approved: 'badge-success',
       inactive: 'badge-danger',
+      deactivated: 'badge-danger',
       resigned: 'badge-danger',
     };
     const labels = {
@@ -5107,12 +5239,13 @@ const loadReimbursements = async (empId) => {
       digilocker_verified: 'DigiLocker Verified',
       approved: 'Completed',
       inactive: 'Inactive',
+      deactivated: 'Deactivated',
       resigned: 'Resigned',
     };
     return (
       <span
         className={`badge ${map[status] || 'badge-info'}`}
-        style={status === 'inactive' || status === 'resigned' ? { backgroundColor: 'rgba(239,68,68,0.15)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)' } : {}}
+        style={['inactive', 'deactivated', 'resigned'].includes(status) ? { backgroundColor: 'rgba(239,68,68,0.15)', color: '#ef4444', border: '1px solid rgba(239,68,68,0.3)' } : {}}
       >
         {labels[status] || status}
       </span>
@@ -5193,19 +5326,8 @@ const loadReimbursements = async (empId) => {
         }
       });
 
-      const deactivatedStatuses = ['inactive', 'deactivated', 'disabled', 'terminated', 'offboarded'];
       const validEmployees = (profiles || [])
-        .filter(p => {
-          if (!p) return false;
-          if (p.role === 'announcement' || p.status === 'announcement' || p.role === 'hr') return false;
-          const st = (p.status || '').toLowerCase();
-          if (deactivatedStatuses.includes(st)) return false;
-          if (st === 'resigned') {
-            const r = resignMap[p.id];
-            return Boolean(r && r.notice_end_date && r.notice_end_date >= '2026-08-01');
-          }
-          return true;
-        })
+        .filter(p => isEmployeeEligibleForAttendanceSheet(p, resignMap[p.id]))
         .sort((a, b) => (a.full_name || '').trim().localeCompare((b.full_name || '').trim()));
 
       if (validEmployees.length === 0) {
@@ -5989,8 +6111,22 @@ const loadReimbursements = async (empId) => {
                             <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.8rem' }}>{emp.created_at ? new Date(emp.created_at).toLocaleDateString() : 'Recent'}</td>
                             <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
                               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                                <button onClick={() => handleInspectEmployee(emp)} className="btn btn-secondary" style={{ padding: '6px' }}><Eye size={14} /></button>
-                                <button onClick={(e) => handleDeleteEmployee(emp.id, e)} className="btn btn-danger" style={{ padding: '6px' }}><Trash2 size={14} /></button>
+                                <button onClick={() => handleInspectEmployee(emp)} className="btn btn-secondary" style={{ padding: '6px' }} title="Inspect Employee"><Eye size={14} /></button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleEmployeeActiveStatus(emp)}
+                                  className="btn btn-secondary"
+                                  style={{
+                                    padding: '4px 8px',
+                                    fontSize: '0.72rem',
+                                    borderColor: isEmployeeDeactivated(emp) ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.45)',
+                                    color: isEmployeeDeactivated(emp) ? '#10b981' : '#f59e0b'
+                                  }}
+                                  title={isEmployeeDeactivated(emp) ? 'Reactivate employee account' : 'Deactivate employee account'}
+                                >
+                                  {isEmployeeDeactivated(emp) ? 'Reactivate' : 'Deactivate'}
+                                </button>
+                                <button onClick={(e) => handleDeleteEmployee(emp.id, e)} className="btn btn-danger" style={{ padding: '6px' }} title="Delete Employee"><Trash2 size={14} /></button>
                               </div>
                             </td>
                           </tr>
@@ -6008,7 +6144,7 @@ const loadReimbursements = async (empId) => {
                   <input type="date" value={hrAttendanceDate} onChange={(e) => setHrAttendanceDate(e.target.value)} className="form-input" style={{ maxWidth: '180px' }} />
                   <select value={hrAttendanceEmployee} onChange={(e) => setHrAttendanceEmployee(e.target.value)} className="form-select" style={{ maxWidth: '220px' }}>
                     <option value="all">All Active Employees</option>
-                    {employees.filter(e => e.status !== 'inactive' && e.status !== 'resigned').map(emp => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+                    {employees.filter(e => e.role !== 'hr' && e.role !== 'announcement' && !isEmployeeDeactivated(e)).map(emp => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
                   </select>
                   <button onClick={loadHrAttendance} className="btn btn-primary">Load Attendance</button>
                   <button onClick={exportAttendanceMasterSheet} className="btn btn-secondary"><FileText size={16} /> Download Master Sheet</button>
@@ -6025,7 +6161,7 @@ const loadReimbursements = async (empId) => {
                           <label className="form-label">Employee</label>
                           <select className="form-select" value={manualAttendance.employeeId} onChange={(e) => setManualAttendance({ ...manualAttendance, employeeId: e.target.value })} style={{ maxWidth: '260px' }}>
                             <option value="">Select employee...</option>
-                            {employees.filter(e => e.status !== 'inactive' && e.status !== 'resigned').map(emp => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
+                            {employees.filter(e => e.role !== 'hr' && e.role !== 'announcement' && !isEmployeeDeactivated(e)).map(emp => <option key={emp.id} value={emp.id}>{emp.full_name}</option>)}
                           </select>
                         </div>
                         <div className="form-group">
@@ -6176,6 +6312,7 @@ const loadReimbursements = async (empId) => {
                         const noticeEmpIds = new Set(hrResignations.filter(r => r.status === 'notice_period').map(r => r.employee_id));
                         return employees.filter(e => {
                           if (!e || e.role === 'hr' || e.role === 'announcement') return false;
+                          if (isEmployeeDeactivated(e)) return false;
                           if (e.status === 'approved' || e.status === 'digilocker_verified') return true;
                           if (noticeEmpIds.has(e.id)) return true;
                           return false;
@@ -8995,6 +9132,17 @@ const loadReimbursements = async (empId) => {
               {selectedEmp.status === 'digilocker_verified' && (
                 <button onClick={() => handleApproveOnboarding(selectedEmp.id)} className="btn btn-primary">Approve Onboarding ✓</button>
               )}
+              <button
+                type="button"
+                onClick={() => handleToggleEmployeeActiveStatus(selectedEmp)}
+                className="btn btn-secondary"
+                style={{
+                  borderColor: isEmployeeDeactivated(selectedEmp) ? 'rgba(16,185,129,0.4)' : 'rgba(245,158,11,0.45)',
+                  color: isEmployeeDeactivated(selectedEmp) ? '#10b981' : '#f59e0b'
+                }}
+              >
+                {isEmployeeDeactivated(selectedEmp) ? 'Reactivate Account' : 'Deactivate Account'}
+              </button>
               {!isEditingEmp ? (
                 <button onClick={startEditingEmployee} className="btn btn-secondary">Edit Details ✎</button>
               ) : (
