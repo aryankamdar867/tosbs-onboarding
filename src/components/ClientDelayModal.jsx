@@ -347,8 +347,8 @@ export const ClientDelayModal = ({
       left: 0,
       right: 0,
       bottom: 0,
-      backgroundColor: 'rgba(0,0,0,0.78)',
-      backdropFilter: 'blur(5px)',
+      backgroundColor: 'rgba(15,23,42,0.55)',
+      backdropFilter: 'blur(4px)',
       zIndex: 10001,
       display: 'flex',
       alignItems: 'center',
@@ -363,36 +363,37 @@ export const ClientDelayModal = ({
         display: 'flex',
         flexDirection: 'column',
         animation: 'slideUp 0.25s ease',
-        border: '1px solid rgba(245, 158, 11, 0.35)',
-        backgroundColor: '#0a1220',
+        border: '1px solid #fde68a',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
         overflow: 'hidden'
       }}>
         {/* Header */}
         <div style={{
           padding: '1.25rem 1.5rem',
-          borderBottom: '1px solid rgba(245, 158, 11, 0.2)',
+          borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          backgroundColor: 'rgba(245, 158, 11, 0.05)'
+          backgroundColor: '#fffbeb'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{
               width: '40px',
               height: '40px',
               borderRadius: '10px',
-              backgroundColor: 'rgba(245, 158, 11, 0.15)',
+              backgroundColor: '#fef3c7',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#f59e0b',
-              border: '1px solid rgba(245, 158, 11, 0.3)'
+              color: '#b45309',
+              border: '1px solid #fde68a'
             }}>
               <Clock size={22} />
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <h2 style={{ fontSize: '1.15rem', margin: 0, fontWeight: 700, color: '#fff' }}>
+                <h2 style={{ fontSize: '1.15rem', margin: 0, fontWeight: 700, color: '#0f172a' }}>
                   {isCurrentlyDelayed ? 'Client Document Delay Management' : 'Report Client Document Delay'}
                 </h2>
                 {isCurrentlyDelayed && (
@@ -401,16 +402,16 @@ export const ClientDelayModal = ({
                     borderRadius: '6px',
                     fontSize: '0.7rem',
                     fontWeight: 700,
-                    backgroundColor: 'rgba(245, 158, 11, 0.2)',
-                    color: '#f59e0b',
-                    border: '1px solid rgba(245, 158, 11, 0.4)'
+                    backgroundColor: '#fef3c7',
+                    color: '#b45309',
+                    border: '1px solid #fde68a'
                   }}>
                     SLA Paused
                   </span>
                 )}
               </div>
-              <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
-                Task: <strong style={{ color: '#fff' }}>{task.title}</strong>
+              <p style={{ margin: '2px 0 0 0', fontSize: '0.78rem', color: '#475569' }}>
+                Task: <strong style={{ color: '#0f172a' }}>{task.title}</strong>
               </p>
             </div>
           </div>
@@ -423,8 +424,8 @@ export const ClientDelayModal = ({
         {(isCurrentlyDelayed || totalHistoryCount > 0) && (
           <div style={{
             display: 'flex',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-            backgroundColor: 'rgba(0,0,0,0.2)',
+            borderBottom: '1px solid #e2e8f0',
+            backgroundColor: '#f8fafc',
             padding: '0 1rem'
           }}>
             {isCurrentlyDelayed && (
@@ -434,10 +435,10 @@ export const ClientDelayModal = ({
                   padding: '0.75rem 1rem',
                   fontSize: '0.82rem',
                   fontWeight: activeTab === 'details' ? 700 : 500,
-                  color: activeTab === 'details' ? '#f59e0b' : '#94a3b8',
+                  color: activeTab === 'details' ? '#b45309' : '#64748b',
                   background: 'none',
                   border: 'none',
-                  borderBottom: activeTab === 'details' ? '2px solid #f59e0b' : '2px solid transparent',
+                  borderBottom: activeTab === 'details' ? '2px solid #d97706' : '2px solid transparent',
                   cursor: 'pointer'
                 }}
               >
@@ -452,10 +453,10 @@ export const ClientDelayModal = ({
                   padding: '0.75rem 1rem',
                   fontSize: '0.82rem',
                   fontWeight: activeTab === 'report' ? 700 : 500,
-                  color: activeTab === 'report' ? '#f59e0b' : '#94a3b8',
+                  color: activeTab === 'report' ? '#b45309' : '#64748b',
                   background: 'none',
                   border: 'none',
-                  borderBottom: activeTab === 'report' ? '2px solid #f59e0b' : '2px solid transparent',
+                  borderBottom: activeTab === 'report' ? '2px solid #d97706' : '2px solid transparent',
                   cursor: 'pointer'
                 }}
               >
@@ -470,10 +471,10 @@ export const ClientDelayModal = ({
                   padding: '0.75rem 1rem',
                   fontSize: '0.82rem',
                   fontWeight: activeTab === 'history' ? 700 : 500,
-                  color: activeTab === 'history' ? '#f59e0b' : '#94a3b8',
+                  color: activeTab === 'history' ? '#b45309' : '#64748b',
                   background: 'none',
                   border: 'none',
-                  borderBottom: activeTab === 'history' ? '2px solid #f59e0b' : '2px solid transparent',
+                  borderBottom: activeTab === 'history' ? '2px solid #d97706' : '2px solid transparent',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -485,8 +486,8 @@ export const ClientDelayModal = ({
                   padding: '1px 6px',
                   borderRadius: '10px',
                   fontSize: '0.7rem',
-                  backgroundColor: 'rgba(255,255,255,0.08)',
-                  color: '#fff'
+                  backgroundColor: '#e2e8f0',
+                  color: '#0f172a'
                 }}>
                   {totalHistoryCount}
                 </span>
@@ -500,10 +501,10 @@ export const ClientDelayModal = ({
           {successMsg && (
             <div style={{
               padding: '0.85rem 1.25rem',
-              backgroundColor: 'rgba(16,185,129,0.15)',
-              border: '1px solid rgba(16,185,129,0.3)',
+              backgroundColor: '#ecfdf5',
+              border: '1px solid #a7f3d0',
               borderRadius: '8px',
-              color: '#10b981',
+              color: '#047857',
               fontSize: '0.88rem',
               marginBottom: '1.25rem',
               display: 'flex',
@@ -518,10 +519,10 @@ export const ClientDelayModal = ({
           {errorMsg && (
             <div style={{
               padding: '0.85rem 1.25rem',
-              backgroundColor: 'rgba(239,68,68,0.15)',
-              border: '1px solid rgba(239,68,68,0.3)',
+              backgroundColor: '#fef2f2',
+              border: '1px solid #fecaca',
               borderRadius: '8px',
-              color: '#ef4444',
+              color: '#dc2626',
               fontSize: '0.88rem',
               marginBottom: '1.25rem',
               display: 'flex',
@@ -538,11 +539,11 @@ export const ClientDelayModal = ({
             <form onSubmit={handleReportDelay}>
               <div style={{
                 padding: '0.85rem 1rem',
-                backgroundColor: 'rgba(245, 158, 11, 0.08)',
-                border: '1px solid rgba(245, 158, 11, 0.25)',
+                backgroundColor: '#fffbeb',
+                border: '1px solid #fde68a',
                 borderRadius: '8px',
                 fontSize: '0.82rem',
-                color: '#fde68a',
+                color: '#78350f',
                 lineHeight: 1.5,
                 marginBottom: '1.25rem'
               }}>
@@ -709,8 +710,8 @@ export const ClientDelayModal = ({
               {/* Duration Banner */}
               <div style={{
                 padding: '1rem 1.25rem',
-                backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                border: '1.5px solid rgba(245, 158, 11, 0.35)',
+                backgroundColor: '#fffbeb',
+                border: '1.5px solid #fde68a',
                 borderRadius: '10px',
                 display: 'flex',
                 justifyContent: 'space-between',
@@ -719,13 +720,13 @@ export const ClientDelayModal = ({
                 gap: '0.75rem'
               }}>
                 <div>
-                  <div style={{ fontSize: '0.72rem', color: '#f59e0b', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.5px' }}>
+                  <div style={{ fontSize: '0.72rem', color: '#b45309', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.5px' }}>
                     Active Client Bottleneck
                   </div>
-                  <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#fff', marginTop: '2px' }}>
+                  <div style={{ fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', marginTop: '2px' }}>
                     Blocked for {getBlockedDurationString(new Date(currentDelay.reported_at).getTime())}
                   </div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: '2px' }}>
+                  <div style={{ fontSize: '0.75rem', color: '#475569', marginTop: '2px' }}>
                     Reported on {new Date(currentDelay.reported_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })} by <strong>{currentDelay.reported_by}</strong>
                   </div>
                 </div>
@@ -736,8 +737,8 @@ export const ClientDelayModal = ({
                   disabled={isSubmitting}
                   className="btn btn-primary"
                   style={{
-                    backgroundColor: '#10b981',
-                    borderColor: '#059669',
+                    backgroundColor: '#059669',
+                    borderColor: '#047857',
                     display: 'flex',
                     alignItems: 'center',
                     gap: '6px',
@@ -752,23 +753,23 @@ export const ClientDelayModal = ({
 
               {/* Delay Description */}
               {currentDelay.description && (
-                <div style={{ padding: '0.85rem 1rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
+                <div style={{ padding: '0.85rem 1rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>
                     Delay Explanation
                   </span>
-                  <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: '#e2e8f0', lineHeight: 1.5 }}>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.85rem', color: '#1e293b', lineHeight: 1.5 }}>
                     {currentDelay.description}
                   </p>
                 </div>
               )}
 
               {/* Missing Documents Checklist */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                     Missing Documents Checklist
                   </span>
-                  <span style={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)' }}>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
                     Check off documents as client shares them
                   </span>
                 </div>
@@ -783,8 +784,8 @@ export const ClientDelayModal = ({
                         gap: '0.75rem',
                         padding: '8px 12px',
                         borderRadius: '6px',
-                        backgroundColor: doc.received ? 'rgba(16, 185, 129, 0.08)' : 'rgba(245, 158, 11, 0.05)',
-                        border: doc.received ? '1px solid rgba(16, 185, 129, 0.25)' : '1px solid rgba(245, 158, 11, 0.2)',
+                        backgroundColor: doc.received ? '#ecfdf5' : '#ffffff',
+                        border: doc.received ? '1px solid #a7f3d0' : '1px solid #fde68a',
                         cursor: 'pointer',
                         transition: 'all 0.15s ease'
                       }}
@@ -793,18 +794,18 @@ export const ClientDelayModal = ({
                         type="checkbox"
                         checked={!!doc.received}
                         onChange={(e) => handleToggleDocReceived(doc.id, e.target.checked)}
-                        style={{ width: '16px', height: '16px', accentColor: '#10b981', cursor: 'pointer' }}
+                        style={{ width: '16px', height: '16px', accentColor: '#059669', cursor: 'pointer' }}
                       />
                       <span style={{
                         flex: 1,
                         fontSize: '0.85rem',
-                        color: doc.received ? '#10b981' : '#f8fafc',
+                        color: doc.received ? '#047857' : '#0f172a',
                         textDecoration: doc.received ? 'line-through' : 'none'
                       }}>
                         {doc.name}
                       </span>
                       {doc.received && (
-                        <span style={{ fontSize: '0.7rem', color: '#10b981', fontWeight: 600 }}>
+                        <span style={{ fontSize: '0.7rem', color: '#059669', fontWeight: 600 }}>
                           ✓ Received
                         </span>
                       )}
@@ -814,18 +815,18 @@ export const ClientDelayModal = ({
               </div>
 
               {/* Follow-up Timeline & Add Follow-up Form */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.85rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fff', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                       Client Follow-Up History
                     </span>
                     <span style={{
                       padding: '1px 6px',
                       borderRadius: '8px',
                       fontSize: '0.7rem',
-                      backgroundColor: 'rgba(255,255,255,0.08)',
-                      color: '#fff'
+                      backgroundColor: '#e2e8f0',
+                      color: '#0f172a'
                     }}>
                       {(currentDelay.follow_ups || []).length}
                     </span>
@@ -847,12 +848,12 @@ export const ClientDelayModal = ({
                 {isAddingFollowup && (
                   <form onSubmit={handleAddFollowup} style={{
                     padding: '1rem',
-                    backgroundColor: 'rgba(0,0,0,0.3)',
+                    backgroundColor: '#ffffff',
                     borderRadius: '8px',
-                    border: '1px solid rgba(245, 158, 11, 0.3)',
+                    border: '1px solid #fde68a',
                     marginBottom: '1rem'
                   }}>
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#f59e0b', marginBottom: '0.75rem' }}>
+                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#b45309', marginBottom: '0.75rem' }}>
                       Log New Client Follow-up
                     </div>
 
@@ -924,23 +925,24 @@ export const ClientDelayModal = ({
                   {(currentDelay.follow_ups || []).slice().reverse().map((fu, i) => (
                     <div key={fu.id || i} style={{
                       padding: '8px 12px',
-                      backgroundColor: 'rgba(255,255,255,0.03)',
+                      backgroundColor: '#ffffff',
                       borderRadius: '6px',
-                      borderLeft: '3px solid #f59e0b',
+                      border: '1px solid #e2e8f0',
+                      borderLeft: '3px solid #d97706',
                       fontSize: '0.8rem'
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#f8fafc' }}>
+                        <span style={{ display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#0f172a' }}>
                           {getMethodIcon(fu.method)}
                           <span>{fu.method}</span>
-                          <span style={{ color: 'var(--color-text-muted)' }}>•</span>
-                          <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>{fu.date}</span>
+                          <span style={{ color: '#94a3b8' }}>•</span>
+                          <span style={{ color: '#475569', fontSize: '0.75rem' }}>{fu.date}</span>
                         </span>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>
+                        <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
                           Logged by {fu.logged_by || 'Team Member'}
                         </span>
                       </div>
-                      <p style={{ margin: '2px 0 0', color: '#cbd5e1', lineHeight: 1.4 }}>
+                      <p style={{ margin: '2px 0 0', color: '#334155', lineHeight: 1.4 }}>
                         {fu.remarks}
                       </p>
                     </div>
@@ -955,7 +957,7 @@ export const ClientDelayModal = ({
                     href={currentDelay.attachment_url.startsWith('http') ? currentDelay.attachment_url : `https://${currentDelay.attachment_url}`}
                     target="_blank"
                     rel="noreferrer"
-                    style={{ color: 'var(--color-orange)', display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'underline' }}
+                    style={{ color: '#b45309', display: 'inline-flex', alignItems: 'center', gap: '4px', textDecoration: 'underline', fontWeight: 600 }}
                   >
                     <ExternalLink size={13} /> View Attached Supporting Documentation ↗
                   </a>
@@ -967,16 +969,16 @@ export const ClientDelayModal = ({
           {/* TAB 3: DELAY HISTORY (PAST RESOLVED DELAYS) */}
           {activeTab === 'history' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', marginBottom: '0.25rem' }}>
+              <div style={{ fontSize: '0.82rem', color: '#475569', marginBottom: '0.25rem' }}>
                 Complete immutable record of all client delay periods logged for this task:
               </div>
 
               {(task.client_delay?.history || []).slice().reverse().map((hist, idx) => (
                 <div key={hist.id || idx} style={{
                   padding: '1.1rem',
-                  backgroundColor: 'rgba(255,255,255,0.02)',
+                  backgroundColor: '#f8fafc',
                   borderRadius: '8px',
-                  border: '1px solid rgba(255,255,255,0.08)',
+                  border: '1px solid #e2e8f0',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '0.65rem'
@@ -988,30 +990,31 @@ export const ClientDelayModal = ({
                         borderRadius: '6px',
                         fontSize: '0.7rem',
                         fontWeight: 700,
-                        backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                        color: '#10b981'
+                        backgroundColor: '#ecfdf5',
+                        color: '#047857',
+                        border: '1px solid #a7f3d0'
                       }}>
                         ✓ Resolved Period #{((task.client_delay?.history || []).length - idx)}
                       </span>
-                      <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#fff', marginTop: '4px' }}>
+                      <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a', marginTop: '4px' }}>
                         Duration Blocked: {hist.blocked_duration_str || `${hist.blocked_duration_hours || 0} hrs`}
                       </div>
                     </div>
-                    <div style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textAlign: 'right' }}>
+                    <div style={{ fontSize: '0.72rem', color: '#64748b', textAlign: 'right' }}>
                       <div>Reported: {new Date(hist.reported_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} ({hist.reported_by})</div>
                       <div>Resolved: {new Date(hist.resolved_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} ({hist.resolved_by})</div>
                     </div>
                   </div>
 
                   {hist.description && (
-                    <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                    <p style={{ margin: 0, fontSize: '0.8rem', color: '#334155', lineHeight: 1.45 }}>
                       "{hist.description}"
                     </p>
                   )}
 
                   {/* Missing docs snapshot */}
                   {Array.isArray(hist.missing_docs) && hist.missing_docs.length > 0 && (
-                    <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                    <div style={{ fontSize: '0.75rem', color: '#475569' }}>
                       <strong>Required Documents: </strong>
                       {hist.missing_docs.map(d => d.name).join(', ')}
                     </div>
@@ -1021,10 +1024,11 @@ export const ClientDelayModal = ({
                   {Array.isArray(hist.follow_ups) && hist.follow_ups.length > 0 && (
                     <div style={{
                       padding: '6px 10px',
-                      backgroundColor: 'rgba(0,0,0,0.2)',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #e2e8f0',
                       borderRadius: '6px',
                       fontSize: '0.75rem',
-                      color: 'var(--color-text-secondary)'
+                      color: '#475569'
                     }}>
                       Logged {hist.follow_ups.length} client follow-up reminder(s). Final update: "{hist.follow_ups[hist.follow_ups.length - 1].remarks}"
                     </div>

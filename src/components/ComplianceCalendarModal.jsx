@@ -254,9 +254,9 @@ export const ComplianceCalendarModal = ({
   const inputStyle = {
     width: '100%',
     padding: '0.6rem 0.85rem',
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    border: '1px solid rgba(255,255,255,0.16)',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    border: '1px solid #cbd5e1',
     borderRadius: '8px',
     fontSize: '0.86rem',
     outline: 'none'
@@ -266,7 +266,7 @@ export const ComplianceCalendarModal = ({
     display: 'block',
     fontSize: '0.76rem',
     fontWeight: 600,
-    color: '#cbd5e1',
+    color: '#334155',
     marginBottom: '5px'
   };
 
@@ -276,8 +276,8 @@ export const ComplianceCalendarModal = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      backgroundColor: 'rgba(0,0,0,0.78)',
-      backdropFilter: 'blur(5px)',
+      backgroundColor: 'rgba(15,23,42,0.55)',
+      backdropFilter: 'blur(4px)',
       zIndex: 10040,
       display: 'flex',
       alignItems: 'center',
@@ -289,54 +289,55 @@ export const ComplianceCalendarModal = ({
         width: '100%',
         maxWidth: '780px',
         maxHeight: '92vh',
-        backgroundColor: '#0f172a',
-        color: '#f8fafc',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
         borderRadius: '14px',
-        border: '1px solid rgba(200,146,42,0.35)',
+        border: '1px solid #cbd5e1',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        boxShadow: '0 24px 48px rgba(0,0,0,0.5)'
+        boxShadow: '0 24px 48px rgba(15,23,42,0.2)'
       }}>
         {/* Header */}
         <div style={{
           padding: '1.15rem 1.5rem',
-          borderBottom: '1px solid rgba(255,255,255,0.1)',
+          borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          backgroundColor: 'rgba(255,255,255,0.02)'
+          backgroundColor: '#f8fafc'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{
               width: '38px',
               height: '38px',
               borderRadius: '10px',
-              backgroundColor: 'rgba(200,146,42,0.16)',
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#e0a832'
+              color: '#b45309'
             }}>
               <Calendar size={20} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>
                 {isEditMode ? 'Edit Compliance Deadline & Entry' : 'New Compliance Calendar Entry'}
               </h2>
-              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
+              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
                 Statutory dates are entered explicitly and tracked with full audit history
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#cbd5e1', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>
+          <button type="button" onClick={onClose} style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#475569', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>
             <X size={18} />
           </button>
         </div>
 
         {/* Tabs when editing */}
         {isEditMode && (
-          <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(0,0,0,0.2)' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
             <button
               type="button"
               onClick={() => setModalTab('details')}
@@ -344,10 +345,10 @@ export const ComplianceCalendarModal = ({
                 padding: '0.7rem 1rem',
                 fontSize: '0.82rem',
                 fontWeight: modalTab === 'details' ? 700 : 500,
-                color: modalTab === 'details' ? '#e0a832' : '#94a3b8',
+                color: modalTab === 'details' ? '#b45309' : '#64748b',
                 background: 'none',
                 border: 'none',
-                borderBottom: modalTab === 'details' ? '2px solid #e0a832' : '2px solid transparent',
+                borderBottom: modalTab === 'details' ? '2px solid #c8922a' : '2px solid transparent',
                 cursor: 'pointer'
               }}
             >
@@ -360,10 +361,10 @@ export const ComplianceCalendarModal = ({
                 padding: '0.7rem 1rem',
                 fontSize: '0.82rem',
                 fontWeight: modalTab === 'history' ? 700 : 500,
-                color: modalTab === 'history' ? '#e0a832' : '#94a3b8',
+                color: modalTab === 'history' ? '#b45309' : '#64748b',
                 background: 'none',
                 border: 'none',
-                borderBottom: modalTab === 'history' ? '2px solid #e0a832' : '2px solid transparent',
+                borderBottom: modalTab === 'history' ? '2px solid #c8922a' : '2px solid transparent',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
@@ -377,12 +378,12 @@ export const ComplianceCalendarModal = ({
 
         <div style={{ flex: 1, overflowY: 'auto', padding: '1.35rem 1.5rem' }}>
           {successMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)', borderRadius: '8px', color: '#34d399', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', color: '#047857', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <CheckCircle size={16} /> {successMsg}
             </div>
           )}
           {errorMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: '8px', color: '#f87171', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#dc2626', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertTriangle size={16} /> {errorMsg}
             </div>
           )}
@@ -390,40 +391,40 @@ export const ComplianceCalendarModal = ({
           {modalTab === 'history' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {deadlineHistory.length === 0 ? (
-                <p style={{ color: '#94a3b8', textAlign: 'center', padding: '2rem' }}>No deadline modifications recorded yet.</p>
+                <p style={{ color: '#64748b', textAlign: 'center', padding: '2rem' }}>No deadline modifications recorded yet.</p>
               ) : (
                 [...deadlineHistory].reverse().map((h, idx) => (
-                  <div key={h.id || idx} style={{ padding: '0.9rem 1rem', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '10px' }}>
+                  <div key={h.id || idx} style={{ padding: '0.9rem 1rem', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', flexWrap: 'wrap', gap: '6px' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.84rem', color: h.field === 'statutory_due_date' ? '#fbbf24' : '#38bdf8' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.84rem', color: h.field === 'statutory_due_date' ? '#b45309' : '#0369a1' }}>
                         {h.field === 'created'
                           ? '✨ Calendar Entry Created'
                           : h.field === 'statutory_due_date'
                           ? '⚖️ Statutory Due Date Modified'
                           : '🎯 Internal Target Date Modified'}
                       </span>
-                      <span style={{ fontSize: '0.74rem', color: '#94a3b8' }}>
+                      <span style={{ fontSize: '0.74rem', color: '#64748b' }}>
                         {h.changed_at ? new Date(h.changed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}
                       </span>
                     </div>
                     {h.field !== 'created' ? (
-                      <div style={{ fontSize: '0.82rem', color: '#e2e8f0', marginBottom: '4px' }}>
-                        Previous: <strong style={{ color: '#f87171', textDecoration: 'line-through' }}>{formatDisplayDate(h.previous_date)}</strong>
+                      <div style={{ fontSize: '0.82rem', color: '#1e293b', marginBottom: '4px' }}>
+                        Previous: <strong style={{ color: '#dc2626', textDecoration: 'line-through' }}>{formatDisplayDate(h.previous_date)}</strong>
                         {' → '}
-                        Updated: <strong style={{ color: '#34d399' }}>{formatDisplayDate(h.new_date)}</strong>
+                        Updated: <strong style={{ color: '#059669' }}>{formatDisplayDate(h.new_date)}</strong>
                       </div>
                     ) : (
-                      <div style={{ fontSize: '0.82rem', color: '#e2e8f0', marginBottom: '4px' }}>
+                      <div style={{ fontSize: '0.82rem', color: '#1e293b', marginBottom: '4px' }}>
                         Statutory: <strong>{formatDisplayDate(h.statutory_due_date)}</strong> • Internal: <strong>{formatDisplayDate(h.internal_target_date)}</strong>
                       </div>
                     )}
-                    <div style={{ fontSize: '0.78rem', color: '#cbd5e1' }}>
+                    <div style={{ fontSize: '0.78rem', color: '#334155' }}>
                       <strong>Reason:</strong> {h.reason}
                     </div>
-                    <div style={{ display: 'flex', gap: '1rem', marginTop: '4px', fontSize: '0.74rem', color: '#94a3b8', flexWrap: 'wrap' }}>
-                      <span>By: <strong style={{ color: '#fff' }}>{h.changed_by}</strong></span>
+                    <div style={{ display: 'flex', gap: '1rem', marginTop: '4px', fontSize: '0.74rem', color: '#64748b', flexWrap: 'wrap' }}>
+                      <span>By: <strong style={{ color: '#0f172a' }}>{h.changed_by}</strong></span>
                       <span>Origin: <strong>{h.date_origin === 'imported' ? 'Imported' : 'Manual Entry'}</strong></span>
-                      {h.source_reference && <span>Ref: <strong style={{ color: '#fbbf24' }}>{h.source_reference}</strong></span>}
+                      {h.source_reference && <span>Ref: <strong style={{ color: '#b45309' }}>{h.source_reference}</strong></span>}
                     </div>
                   </div>
                 ))
@@ -506,12 +507,12 @@ export const ComplianceCalendarModal = ({
               </div>
 
               {/* Section 2: Deadlines (Statutory vs Internal) */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '10px', marginBottom: '1rem' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '6px' }}>
-                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fbbf24' }}>
+                  <span style={{ fontSize: '0.82rem', fontWeight: 700, color: '#b45309' }}>
                     ⚖️ Statutory & Internal Deadline Dates (Explicitly Controlled)
                   </span>
-                  <span style={{ fontSize: '0.72rem', color: '#cbd5e1' }}>
+                  <span style={{ fontSize: '0.72rem', color: '#475569' }}>
                     Statutory dates are never assumed automatically
                   </span>
                 </div>
@@ -557,17 +558,17 @@ export const ComplianceCalendarModal = ({
 
                 {/* Deadline Change Confirmation & Reason when Editing */}
                 {anyDeadlineChanged && (
-                  <div style={{ marginTop: '0.85rem', padding: '0.85rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: '8px' }}>
-                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fca5a5', marginBottom: '6px' }}>
+                  <div style={{ marginTop: '0.85rem', padding: '0.85rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px' }}>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#dc2626', marginBottom: '6px' }}>
                       📝 Deadline Modification Detected — Audit Trail Required
                     </div>
                     {statutoryChanged && (
-                      <div style={{ fontSize: '0.76rem', color: '#fde68a', marginBottom: '6px' }}>
+                      <div style={{ fontSize: '0.76rem', color: '#b45309', marginBottom: '6px' }}>
                         Statutory Date: <strong>{origStatutoryDate || 'Not set'}</strong> → <strong>{statutoryDueDate || 'Cleared'}</strong>
                       </div>
                     )}
                     {internalChanged && (
-                      <div style={{ fontSize: '0.76rem', color: '#bae6fd', marginBottom: '6px' }}>
+                      <div style={{ fontSize: '0.76rem', color: '#0369a1', marginBottom: '6px' }}>
                         Internal Target: <strong>{origInternalDate || 'Not set'}</strong> → <strong>{internalTargetDate || 'Cleared'}</strong>
                       </div>
                     )}
@@ -596,7 +597,7 @@ export const ComplianceCalendarModal = ({
                     </div>
 
                     {hasLinkedTask && (
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '0.75rem', padding: '0.6rem 0.75rem', backgroundColor: 'rgba(15, 23, 42, 0.7)', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', color: '#fef3c7' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '0.75rem', padding: '0.6rem 0.75rem', backgroundColor: '#ffffff', border: '1px solid #fde68a', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', color: '#92400e' }}>
                         <input
                           type="checkbox"
                           checked={confirmSyncTaskDeadlines}
@@ -612,17 +613,17 @@ export const ComplianceCalendarModal = ({
               </div>
 
               {/* Section 3: Task Assignment & Checklist */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '10px', marginBottom: '1rem' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', marginBottom: '1rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '8px' }}>
-                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <CheckSquare size={16} color="#e0a832" /> Task Assignment & Employee Workflow
+                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <CheckSquare size={16} color="#b45309" /> Task Assignment & Employee Workflow
                   </span>
                   {hasLinkedTask ? (
-                    <span style={{ padding: '3px 10px', borderRadius: '12px', fontSize: '0.74rem', fontWeight: 700, backgroundColor: 'rgba(16,185,129,0.18)', color: '#34d399', border: '1px solid rgba(16,185,129,0.35)' }}>
+                    <span style={{ padding: '3px 10px', borderRadius: '12px', fontSize: '0.74rem', fontWeight: 700, backgroundColor: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0' }}>
                       ✓ Linked to Task ({existingTask.employee_name} • {existingTask.status})
                     </span>
                   ) : (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#fbbf24', cursor: 'pointer', fontWeight: 600 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: '#b45309', cursor: 'pointer', fontWeight: 600 }}>
                       <input
                         type="checkbox"
                         checked={createLinkedTask}
@@ -714,7 +715,7 @@ export const ComplianceCalendarModal = ({
                     <button
                       type="button"
                       onClick={handleAddRequiredDoc}
-                      style={{ padding: '0 12px', backgroundColor: 'rgba(200,146,42,0.18)', border: '1px solid rgba(200,146,42,0.4)', color: '#fbbf24', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}
+                      style={{ padding: '0 12px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600 }}
                     >
                       + Add Doc
                     </button>
@@ -729,15 +730,15 @@ export const ComplianceCalendarModal = ({
                           padding: '4px 10px',
                           borderRadius: '6px',
                           fontSize: '0.76rem',
-                          backgroundColor: doc.received ? 'rgba(16,185,129,0.16)' : 'rgba(255,255,255,0.06)',
-                          color: doc.received ? '#34d399' : '#e2e8f0',
-                          border: '1px solid rgba(255,255,255,0.12)'
+                          backgroundColor: doc.received ? '#ecfdf5' : '#ffffff',
+                          color: doc.received ? '#047857' : '#334155',
+                          border: `1px solid ${doc.received ? '#a7f3d0' : '#cbd5e1'}`
                         }}>
                           {doc.received ? '✓ ' : '○ '}{doc.name}
                           <button
                             type="button"
                             onClick={() => handleRemoveRequiredDoc(doc.id)}
-                            style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0 }}
+                            style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0 }}
                           >
                             ×
                           </button>
@@ -749,8 +750,8 @@ export const ComplianceCalendarModal = ({
               </div>
 
               {/* Footer Actions */}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                <button type="button" onClick={onClose} style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.2)', color: '#e2e8f0', padding: '0.6rem 1.15rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid #e2e8f0' }}>
+                <button type="button" onClick={onClose} style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#334155', padding: '0.6rem 1.15rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 600 }}>
                   Cancel
                 </button>
                 <button type="submit" disabled={isSaving} className="btn btn-primary" style={{ padding: '0.6rem 1.35rem', fontSize: '0.85rem' }}>

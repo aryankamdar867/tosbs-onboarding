@@ -360,32 +360,32 @@ export const TaskModal = ({
             <form onSubmit={handleSubmitTask}>
               <div style={{
                 padding: '1rem 1.25rem',
-                backgroundColor: 'rgba(255,255,255,0.03)',
+                backgroundColor: '#f8fafc',
                 borderRadius: '10px',
-                border: '1px solid var(--border-color)',
+                border: '1px solid #e2e8f0',
                 marginBottom: '1.25rem'
               }}>
-                <div style={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                <div style={{ fontSize: '0.78rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>
                   Task Deliverable
                 </div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+                <div style={{ fontSize: '1.05rem', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
                   {task.title}
                 </div>
-                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '8px', flexWrap: 'wrap', fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
-                  <span>Category: <strong style={{ color: 'var(--color-orange)' }}>{task.category}</strong></span>
+                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '8px', flexWrap: 'wrap', fontSize: '0.78rem', color: '#475569' }}>
+                  <span>Category: <strong style={{ color: '#b45309' }}>{task.category}</strong></span>
                   <span>•</span>
-                  <span>Due: <strong style={{ color: '#fff' }}>{task.due_date}</strong></span>
+                  <span>Due: <strong style={{ color: '#0f172a' }}>{task.due_date}</strong></span>
                   <span>•</span>
-                  <span>Reviewer: <strong style={{ color: '#fff' }}>{normReview?.current_reviewer || task.assigned_by || 'Task Lead'}</strong></span>
+                  <span>Reviewer: <strong style={{ color: '#0f172a' }}>{normReview?.current_reviewer || task.assigned_by || 'Task Lead'}</strong></span>
                   {(normReview?.revision_count || 0) > 0 && (
                     <>
                       <span>•</span>
-                      <span>Revisions: <strong style={{ color: '#fbbf24' }}>{normReview.revision_count}</strong></span>
+                      <span>Revisions: <strong style={{ color: '#c2410c' }}>{normReview.revision_count}</strong></span>
                     </>
                   )}
                 </div>
                 {task.description && (
-                  <p style={{ margin: '8px 0 0', fontSize: '0.82rem', color: 'var(--color-text-secondary)', lineHeight: 1.4 }}>
+                  <p style={{ margin: '8px 0 0', fontSize: '0.82rem', color: '#475569', lineHeight: 1.4 }}>
                     {task.description}
                   </p>
                 )}
@@ -395,35 +395,35 @@ export const TaskModal = ({
               {isReworkResubmit && task.review?.active_rework && (
                 <div style={{
                   padding: '1rem',
-                  backgroundColor: 'rgba(245,158,11,0.1)',
-                  border: '1px solid rgba(245,158,11,0.4)',
+                  backgroundColor: '#fffbeb',
+                  border: '1px solid #fde68a',
                   borderRadius: '10px',
                   marginBottom: '1.25rem'
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
-                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase' }}>
+                    <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#b45309', textTransform: 'uppercase' }}>
                       ↩ Rework Requested by {task.review.active_rework.requested_by || 'Reviewer'}
                     </span>
-                    <span style={{ fontSize: '0.72rem', color: '#fde68a' }}>
+                    <span style={{ fontSize: '0.72rem', color: '#92400e' }}>
                       {task.review.active_rework.requested_at ? new Date(task.review.active_rework.requested_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                     </span>
                   </div>
-                  <p style={{ margin: '0 0 6px', fontSize: '0.84rem', color: '#fef3c7' }}>
+                  <p style={{ margin: '0 0 6px', fontSize: '0.84rem', color: '#0f172a' }}>
                     <strong>Correction Reason:</strong> {task.review.active_rework.reason}
                   </p>
                   {task.review.active_rework.instructions && (
-                    <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#fde68a' }}>
+                    <p style={{ margin: '0 0 8px', fontSize: '0.8rem', color: '#78350f' }}>
                       <strong>Instructions:</strong> {task.review.active_rework.instructions}
                     </p>
                   )}
                   {reworkChecklist.length > 0 && (
-                    <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(245,158,11,0.25)' }}>
-                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#fde68a', marginBottom: '6px' }}>
+                    <div style={{ paddingTop: '8px', borderTop: '1px solid #fde68a' }}>
+                      <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#b45309', marginBottom: '6px' }}>
                         Mark Correction Checklist Items Complete:
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
                         {reworkChecklist.map((chk) => (
-                          <label key={chk.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#fff', cursor: 'pointer' }}>
+                          <label key={chk.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#0f172a', cursor: 'pointer' }}>
                             <input
                               type="checkbox"
                               checked={Boolean(chk.done)}
@@ -438,7 +438,7 @@ export const TaskModal = ({
                                 );
                               }}
                             />
-                            <span style={{ textDecoration: chk.done ? 'line-through' : 'none', color: chk.done ? '#34d399' : '#fef3c7' }}>
+                            <span style={{ textDecoration: chk.done ? 'line-through' : 'none', color: chk.done ? '#059669' : '#0f172a' }}>
                               {chk.text}
                             </span>
                           </label>

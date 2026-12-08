@@ -137,9 +137,9 @@ export const ComplianceConfigModal = ({
   const darkInputStyle = {
     width: '100%',
     padding: '0.6rem 0.85rem',
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    border: '1px solid rgba(255,255,255,0.16)',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    border: '1px solid #cbd5e1',
     borderRadius: '8px',
     fontSize: '0.86rem',
     outline: 'none'
@@ -151,8 +151,8 @@ export const ComplianceConfigModal = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      backgroundColor: 'rgba(0,0,0,0.78)',
-      backdropFilter: 'blur(5px)',
+      backgroundColor: 'rgba(15,23,42,0.55)',
+      backdropFilter: 'blur(4px)',
       zIndex: 10050,
       display: 'flex',
       alignItems: 'center',
@@ -164,53 +164,54 @@ export const ComplianceConfigModal = ({
         width: '100%',
         maxWidth: '720px',
         maxHeight: '90vh',
-        backgroundColor: '#0f172a',
-        color: '#f8fafc',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
         borderRadius: '14px',
-        border: '1px solid rgba(200,146,42,0.35)',
+        border: '1px solid #cbd5e1',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        boxShadow: '0 24px 48px rgba(0,0,0,0.5)'
+        boxShadow: '0 24px 48px rgba(15,23,42,0.2)'
       }}>
         {/* Header */}
         <div style={{
           padding: '1.15rem 1.5rem',
-          borderBottom: '1px solid rgba(255,255,255,0.1)',
+          borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          backgroundColor: 'rgba(255,255,255,0.02)'
+          backgroundColor: '#f8fafc'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{
               width: '38px',
               height: '38px',
               borderRadius: '10px',
-              backgroundColor: 'rgba(200,146,42,0.16)',
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#e0a832'
+              color: '#b45309'
             }}>
               <Settings size={20} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>
                 Compliance Calendar Configuration
               </h2>
-              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
+              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
                 Customize compliance categories, subcategories & automated reminder timing
               </p>
             </div>
           </div>
-          <button type="button" onClick={onClose} style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#cbd5e1', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>
+          <button type="button" onClick={onClose} style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#475569', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}>
             <X size={18} />
           </button>
         </div>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
           <button
             type="button"
             onClick={() => setActiveTab('categories')}
@@ -218,10 +219,10 @@ export const ComplianceConfigModal = ({
               padding: '0.75rem 1rem',
               fontSize: '0.84rem',
               fontWeight: activeTab === 'categories' ? 700 : 500,
-              color: activeTab === 'categories' ? '#e0a832' : '#94a3b8',
+              color: activeTab === 'categories' ? '#b45309' : '#64748b',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'categories' ? '2px solid #e0a832' : '2px solid transparent',
+              borderBottom: activeTab === 'categories' ? '2px solid #c8922a' : '2px solid transparent',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -237,10 +238,10 @@ export const ComplianceConfigModal = ({
               padding: '0.75rem 1rem',
               fontSize: '0.84rem',
               fontWeight: activeTab === 'reminders' ? 700 : 500,
-              color: activeTab === 'reminders' ? '#e0a832' : '#94a3b8',
+              color: activeTab === 'reminders' ? '#b45309' : '#64748b',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'reminders' ? '2px solid #e0a832' : '2px solid transparent',
+              borderBottom: activeTab === 'reminders' ? '2px solid #c8922a' : '2px solid transparent',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -253,12 +254,12 @@ export const ComplianceConfigModal = ({
 
         <form onSubmit={handleSave} style={{ flex: 1, overflowY: 'auto', padding: '1.35rem 1.5rem' }}>
           {successMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)', borderRadius: '8px', color: '#34d399', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', color: '#047857', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <CheckCircle size={16} /> {successMsg}
             </div>
           )}
           {errorMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: '8px', color: '#f87171', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#dc2626', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertCircle size={16} /> {errorMsg}
             </div>
           )}
@@ -266,8 +267,8 @@ export const ComplianceConfigModal = ({
           {activeTab === 'categories' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {/* Add Category Box */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '10px' }}>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#cbd5e1', marginBottom: '0.5rem' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '0.5rem' }}>
                   Add New Compliance Category
                 </label>
                 <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
@@ -275,7 +276,7 @@ export const ComplianceConfigModal = ({
                     type="color"
                     value={newCategoryColor}
                     onChange={(e) => setNewCategoryColor(e.target.value)}
-                    style={{ width: '40px', height: '38px', border: 'none', borderRadius: '6px', backgroundColor: 'transparent', cursor: 'pointer' }}
+                    style={{ width: '40px', height: '38px', border: '1px solid #cbd5e1', borderRadius: '6px', backgroundColor: '#ffffff', cursor: 'pointer' }}
                     title="Category Badge Color"
                   />
                   <input
@@ -293,17 +294,17 @@ export const ComplianceConfigModal = ({
 
               {/* Existing Categories */}
               {categories.map((cat) => (
-                <div key={cat.id} style={{ padding: '1rem', backgroundColor: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '10px' }}>
+                <div key={cat.id} style={{ padding: '1rem', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: cat.color || '#e0a832' }} />
-                      <strong style={{ fontSize: '0.96rem', color: '#fff' }}>{cat.name}</strong>
-                      <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>({cat.subcategories.length} subcategories)</span>
+                      <span style={{ width: '12px', height: '12px', borderRadius: '50%', backgroundColor: cat.color || '#c8922a' }} />
+                      <strong style={{ fontSize: '0.96rem', color: '#0f172a' }}>{cat.name}</strong>
+                      <span style={{ fontSize: '0.72rem', color: '#64748b' }}>({cat.subcategories.length} subcategories)</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleRemoveCategory(cat.id)}
-                      style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.28)', color: '#f87171', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                      style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', fontSize: '0.74rem', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
                     >
                       <Trash2 size={12} /> Remove
                     </button>
@@ -319,15 +320,15 @@ export const ComplianceConfigModal = ({
                         padding: '4px 10px',
                         borderRadius: '6px',
                         fontSize: '0.76rem',
-                        backgroundColor: 'rgba(255,255,255,0.06)',
-                        color: '#e2e8f0',
-                        border: '1px solid rgba(255,255,255,0.1)'
+                        backgroundColor: '#f1f5f9',
+                        color: '#1e293b',
+                        border: '1px solid #cbd5e1'
                       }}>
                         {sub}
                         <button
                           type="button"
                           onClick={() => handleRemoveSubcategory(cat.id, sub)}
-                          style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: 0, lineHeight: 1 }}
+                          style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0, lineHeight: 1 }}
                           title="Remove subcategory"
                         >
                           ×
@@ -354,7 +355,7 @@ export const ComplianceConfigModal = ({
                     <button
                       type="button"
                       onClick={() => handleAddSubcategory(cat.id)}
-                      style={{ padding: '0.45rem 0.85rem', backgroundColor: 'rgba(200,146,42,0.18)', border: '1px solid rgba(200,146,42,0.4)', color: '#fbbf24', borderRadius: '8px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, whiteSpace: 'nowrap' }}
+                      style={{ padding: '0.45rem 0.85rem', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', borderRadius: '8px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, whiteSpace: 'nowrap' }}
                     >
                       + Add Sub
                     </button>
@@ -364,21 +365,21 @@ export const ComplianceConfigModal = ({
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '0.85rem 1rem', backgroundColor: 'rgba(255,255,255,0.03)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.1)', cursor: 'pointer' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '0.85rem 1rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={!!reminderSettings.enabled}
                   onChange={(e) => setReminderSettings(prev => ({ ...prev, enabled: e.target.checked }))}
                 />
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#fff' }}>Enable Automated Compliance Reminders</div>
-                  <div style={{ fontSize: '0.76rem', color: '#94a3b8' }}>Deduplicated reminders pushed to the notifications feed for upcoming & overdue tasks</div>
+                  <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a' }}>Enable Automated Compliance Reminders</div>
+                  <div style={{ fontSize: '0.76rem', color: '#64748b' }}>Deduplicated reminders pushed to the notifications feed for upcoming & overdue tasks</div>
                 </div>
               </label>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
                     Internal Target Reminder Days Before
                   </label>
                   <input
@@ -388,11 +389,11 @@ export const ComplianceConfigModal = ({
                     placeholder="e.g. 7, 3, 1"
                     style={darkInputStyle}
                   />
-                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Comma-separated days before internal target date</span>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Comma-separated days before internal target date</span>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
                     Statutory Deadline Reminder Days Before
                   </label>
                   <input
@@ -402,13 +403,13 @@ export const ComplianceConfigModal = ({
                     placeholder="e.g. 15, 7, 3, 1"
                     style={darkInputStyle}
                   />
-                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Comma-separated days before statutory due date</span>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Comma-separated days before statutory due date</span>
                 </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
                     Max Overdue Reminders Per Task (Cap)
                   </label>
                   <input
@@ -419,11 +420,11 @@ export const ComplianceConfigModal = ({
                     onChange={(e) => setReminderSettings(prev => ({ ...prev, overdue_max_reminders: Number(e.target.value) }))}
                     style={darkInputStyle}
                   />
-                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Prevents indefinite reminders (0 disables overdue alerts)</span>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Prevents indefinite reminders (0 disables overdue alerts)</span>
                 </div>
 
                 <div>
-                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
                     Days Between Overdue Reminders
                   </label>
                   <input
@@ -434,12 +435,12 @@ export const ComplianceConfigModal = ({
                     onChange={(e) => setReminderSettings(prev => ({ ...prev, overdue_interval_days: Number(e.target.value) }))}
                     style={darkInputStyle}
                   />
-                  <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Minimum cooldown days between overdue alerts</span>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Minimum cooldown days between overdue alerts</span>
                 </div>
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#cbd5e1', marginBottom: '6px' }}>
+                <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
                   Pending Lead Review SLA Alert (Hours)
                 </label>
                 <input
@@ -450,11 +451,11 @@ export const ComplianceConfigModal = ({
                   onChange={(e) => setReminderSettings(prev => ({ ...prev, review_sla_hours: Number(e.target.value) }))}
                   style={darkInputStyle}
                 />
-                <span style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Alert lead if submitted work awaits review longer than these hours</span>
+                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Alert lead if submitted work awaits review longer than these hours</span>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.85rem 1rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#e2e8f0', cursor: 'pointer' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.85rem 1rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#1e293b', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={!!reminderSettings.notify_on_assignment}
@@ -462,7 +463,7 @@ export const ComplianceConfigModal = ({
                   />
                   Notify assigned employee on new compliance task assignment
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#e2e8f0', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#1e293b', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={!!reminderSettings.notify_on_deadline_change}
@@ -470,7 +471,7 @@ export const ComplianceConfigModal = ({
                   />
                   Notify assigned employee when statutory or internal deadline is modified/extended
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#e2e8f0', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.82rem', color: '#1e293b', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={!!reminderSettings.notify_on_submission_approval}
@@ -483,16 +484,16 @@ export const ComplianceConfigModal = ({
           )}
 
           {/* Footer */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid #e2e8f0' }}>
             <button
               type="button"
               onClick={handleResetDefaults}
-              style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.15)', color: '#94a3b8', padding: '0.5rem 0.9rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px' }}
+              style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#475569', padding: '0.5rem 0.9rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', fontWeight: 600 }}
             >
               <RotateCcw size={14} /> Reset Defaults
             </button>
             <div style={{ display: 'flex', gap: '0.65rem' }}>
-              <button type="button" onClick={onClose} style={{ background: 'transparent', border: '1px solid rgba(255,255,255,0.2)', color: '#e2e8f0', padding: '0.55rem 1.1rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.84rem' }}>
+              <button type="button" onClick={onClose} style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#334155', padding: '0.55rem 1.1rem', borderRadius: '8px', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}>
                 Cancel
               </button>
               <button type="submit" disabled={isSaving} className="btn btn-primary" style={{ padding: '0.55rem 1.25rem', fontSize: '0.84rem' }}>

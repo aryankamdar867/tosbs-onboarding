@@ -6,6 +6,7 @@ import {
   Calendar, Bell, History, UserCheck
 } from 'lucide-react';
 import ComplianceCalendarView from './ComplianceCalendarView';
+import MonthlyReportsView from './MonthlyReportsView';
 import {
   getEffectiveDeadlineStatus,
   formatDisplayDate,
@@ -32,6 +33,14 @@ export const PerformanceDashboard = ({
   onOpenDelayModal,
   onOpenReviewModal = () => {},
   onMarkUnderReview = () => {},
+  monthlyReports = [],
+  monthlyReportsLoading = false,
+  onGenerateMonthlyReport = async () => {},
+  onGenerateAllMonthlyReports = async () => {},
+  onRunAutoMonthEndReports = async () => {},
+  onOpenMonthlyReportModal = () => {},
+  onDownloadMonthlyReportPdf = () => {},
+  onFinalizeMonthlyReport = async () => {},
   onOpenCalendarModal = () => {},
   onOpenConfigModal = () => {},
   onDeleteCalendarEntry = () => {},
@@ -187,29 +196,30 @@ export const PerformanceDashboard = ({
   );
 
   return (
-    <div style={{ display: 'flex', width: '100%', minHeight: '100vh', backgroundColor: '#070b14', color: '#f8fafc' }}>
-      {/* PERFORMANCE LEAD SIDEBAR */}
+    <div style={{ display: 'flex', width: '100%', minHeight: '100vh', backgroundColor: '#f6f7f9', color: '#0f172a' }}>
+      {/* PERFORMANCE LEAD SIDEBAR (LIGHT MODE) */}
       <div style={{
         width: '270px',
         height: '100vh',
-        background: 'linear-gradient(180deg, #0a1324 0%, #0d1a33 100%)',
-        borderRight: '1px solid rgba(200,146,42,0.25)',
+        background: '#ffffff',
+        borderRight: '1px solid #e2e8f0',
         display: 'flex',
         flexDirection: 'column',
         position: 'sticky',
         top: 0,
-        flexShrink: 0
+        flexShrink: 0,
+        boxShadow: '2px 0 12px rgba(15, 23, 42, 0.04)'
       }}>
         {/* Brand Header */}
-        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          <div style={{ backgroundColor: '#ffffff', padding: '6px 12px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center' }}>
+        <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #f1f5f9' }}>
+          <div style={{ backgroundColor: '#ffffff', padding: '4px 0', display: 'inline-flex', alignItems: 'center' }}>
             <img src="/Capture.JPG" alt="TOSBS Logo" style={{ height: '32px', objectFit: 'contain' }} />
           </div>
           <div style={{ marginTop: '0.75rem' }}>
             <span style={{ fontSize: '0.68rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--color-orange)', letterSpacing: '0.8px' }}>
               Task Management
             </span>
-            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#fff', marginTop: '2px' }}>
+            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
               Team Lead Portal
             </div>
           </div>
@@ -219,9 +229,9 @@ export const PerformanceDashboard = ({
         <div style={{
           padding: '1rem 1.25rem',
           margin: '0.75rem 1rem',
-          backgroundColor: 'rgba(200,146,42,0.08)',
+          backgroundColor: '#fffbeb',
           borderRadius: '10px',
-          border: '1px solid rgba(200,146,42,0.25)',
+          border: '1px solid rgba(200,146,42,0.3)',
           display: 'flex',
           alignItems: 'center',
           gap: '0.75rem'
@@ -231,7 +241,7 @@ export const PerformanceDashboard = ({
             height: '38px',
             borderRadius: '10px',
             backgroundColor: 'var(--color-orange)',
-            color: '#070b14',
+            color: '#ffffff',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -242,17 +252,17 @@ export const PerformanceDashboard = ({
             {leadUser?.avatar || 'TL'}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <p style={{ margin: 0, fontWeight: 700, fontSize: '0.92rem', color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <p style={{ margin: 0, fontWeight: 700, fontSize: '0.92rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {leadUser?.name}
             </p>
-            <p style={{ margin: '1px 0 0', fontSize: '0.72rem', color: 'var(--color-orange)', fontWeight: 600 }}>
+            <p style={{ margin: '1px 0 0', fontSize: '0.72rem', color: '#b45309', fontWeight: 600 }}>
               {leadUser?.title || 'Task Lead'}
             </p>
           </div>
         </div>
 
         {/* Navigation Tabs */}
-        <nav style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.4rem', flexGrow: 1 }}>
+        <nav style={{ padding: '0.75rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem', flexGrow: 1, overflowY: 'auto' }}>
           <button
             onClick={() => setActiveTab('my_tasks')}
             style={{
@@ -260,15 +270,15 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'my_tasks' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'my_tasks' ? 'rgba(200,146,42,0.18)' : 'transparent',
-              color: activeTab === 'my_tasks' ? 'var(--color-orange)' : '#94a3b8',
+              backgroundColor: activeTab === 'my_tasks' ? '#fef3c7' : 'transparent',
+              color: activeTab === 'my_tasks' ? '#b45309' : '#475569',
               borderLeft: activeTab === 'my_tasks' ? '3px solid var(--color-orange)' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
@@ -276,7 +286,7 @@ export const PerformanceDashboard = ({
             <Target size={18} />
             <span style={{ flex: 1 }}>My Assigned Tasks</span>
             {myTasksCount > 0 && (
-              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff' }}>
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#f1f5f9', color: '#0f172a' }}>
                 {myTasksCount}
               </span>
             )}
@@ -289,16 +299,16 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'awaiting_review' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'awaiting_review' ? 'rgba(139,92,246,0.18)' : 'transparent',
-              color: activeTab === 'awaiting_review' ? '#c4b5fd' : '#94a3b8',
-              borderLeft: activeTab === 'awaiting_review' ? '3px solid #a78bfa' : '3px solid transparent',
+              backgroundColor: activeTab === 'awaiting_review' ? '#f5f3ff' : 'transparent',
+              color: activeTab === 'awaiting_review' ? '#6d28d9' : '#475569',
+              borderLeft: activeTab === 'awaiting_review' ? '3px solid #7c3aed' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
           >
@@ -318,23 +328,23 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'blocked_client_docs' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'blocked_client_docs' ? 'rgba(245,158,11,0.18)' : 'transparent',
-              color: activeTab === 'blocked_client_docs' ? '#f59e0b' : '#94a3b8',
-              borderLeft: activeTab === 'blocked_client_docs' ? '3px solid #f59e0b' : '3px solid transparent',
+              backgroundColor: activeTab === 'blocked_client_docs' ? '#fffbeb' : 'transparent',
+              color: activeTab === 'blocked_client_docs' ? '#b45309' : '#475569',
+              borderLeft: activeTab === 'blocked_client_docs' ? '3px solid #d97706' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
           >
             <Clock size={18} />
             <span style={{ flex: 1 }}>Blocked by Client</span>
             {myBlockedCount > 0 && (
-              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#f59e0b', color: '#000' }}>
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#f59e0b', color: '#ffffff' }}>
                 {myBlockedCount}
               </span>
             )}
@@ -347,16 +357,16 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'compliance_calendar' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'compliance_calendar' ? 'rgba(59,130,246,0.18)' : 'transparent',
-              color: activeTab === 'compliance_calendar' ? '#60a5fa' : '#94a3b8',
-              borderLeft: activeTab === 'compliance_calendar' ? '3px solid #60a5fa' : '3px solid transparent',
+              backgroundColor: activeTab === 'compliance_calendar' ? '#eff6ff' : 'transparent',
+              color: activeTab === 'compliance_calendar' ? '#1d4ed8' : '#475569',
+              borderLeft: activeTab === 'compliance_calendar' ? '3px solid #2563eb' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
           >
@@ -369,9 +379,38 @@ export const PerformanceDashboard = ({
                 padding: '2px 7px',
                 borderRadius: '10px',
                 backgroundColor: compStats.overdue > 0 ? '#ef4444' : '#f59e0b',
-                color: compStats.overdue > 0 ? '#fff' : '#000'
+                color: '#ffffff'
               }}>
                 {compStats.overdue > 0 ? `${compStats.overdue} Due!` : compStats.due7}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={() => setActiveTab('monthly_reports')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              width: '100%',
+              padding: '0.7rem 1rem',
+              borderRadius: '8px',
+              fontWeight: activeTab === 'monthly_reports' ? 700 : 500,
+              fontSize: '0.88rem',
+              textAlign: 'left',
+              border: 'none',
+              cursor: 'pointer',
+              backgroundColor: activeTab === 'monthly_reports' ? '#eef2ff' : 'transparent',
+              color: activeTab === 'monthly_reports' ? '#4338ca' : '#475569',
+              borderLeft: activeTab === 'monthly_reports' ? '3px solid #4f46e5' : '3px solid transparent',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <TrendingUp size={18} />
+            <span style={{ flex: 1 }}>Monthly Reports</span>
+            {monthlyReports.length > 0 && (
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#e0e7ff', color: '#3730a3' }}>
+                {monthlyReports.length}
               </span>
             )}
           </button>
@@ -383,22 +422,22 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'all_tasks' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'all_tasks' ? 'rgba(200,146,42,0.18)' : 'transparent',
-              color: activeTab === 'all_tasks' ? 'var(--color-orange)' : '#94a3b8',
+              backgroundColor: activeTab === 'all_tasks' ? '#fef3c7' : 'transparent',
+              color: activeTab === 'all_tasks' ? '#b45309' : '#475569',
               borderLeft: activeTab === 'all_tasks' ? '3px solid var(--color-orange)' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
           >
-            <TrendingUp size={18} />
+            <CheckSquare size={18} />
             <span style={{ flex: 1 }}>All Team Deliverables</span>
-            <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff' }}>
+            <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#f1f5f9', color: '#0f172a' }}>
               {performanceTasks.length}
             </span>
           </button>
@@ -410,15 +449,15 @@ export const PerformanceDashboard = ({
               alignItems: 'center',
               gap: '0.75rem',
               width: '100%',
-              padding: '0.75rem 1rem',
+              padding: '0.7rem 1rem',
               borderRadius: '8px',
               fontWeight: activeTab === 'scorecards' ? 700 : 500,
               fontSize: '0.88rem',
               textAlign: 'left',
               border: 'none',
               cursor: 'pointer',
-              backgroundColor: activeTab === 'scorecards' ? 'rgba(16,185,129,0.18)' : 'transparent',
-              color: activeTab === 'scorecards' ? '#10b981' : '#94a3b8',
+              backgroundColor: activeTab === 'scorecards' ? '#ecfdf5' : 'transparent',
+              color: activeTab === 'scorecards' ? '#047857' : '#475569',
               borderLeft: activeTab === 'scorecards' ? '3px solid #10b981' : '3px solid transparent',
               transition: 'all 0.15s ease'
             }}
@@ -426,14 +465,14 @@ export const PerformanceDashboard = ({
             <Award size={18} />
             <span style={{ flex: 1 }}>Scorecards Archive</span>
             {allScorecardsList.length > 0 && (
-              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: 'rgba(16,185,129,0.2)', color: '#10b981' }}>
+              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#047857' }}>
                 {allScorecardsList.length}
               </span>
             )}
           </button>
 
           {/* Quick Action Button */}
-          <div style={{ marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+          <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9' }}>
             <button
               onClick={() => onOpenTaskModal({ assigned_by: leadUser?.name || 'Task Lead' }, 'create')}
               className="btn btn-primary"
@@ -447,20 +486,20 @@ export const PerformanceDashboard = ({
         {/* Sidebar Footer with Sign Out */}
         <div style={{
           padding: '1rem 1.25rem',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
+          borderTop: '1px solid #e2e8f0',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          backgroundColor: 'rgba(0,0,0,0.25)'
+          backgroundColor: '#f8fafc'
         }}>
           <div>
-            <p style={{ margin: 0, fontSize: '0.82rem', fontWeight: 600, color: '#fff' }}>{leadUser?.name}</p>
-            <p style={{ margin: 0, fontSize: '0.7rem', color: 'var(--color-text-muted)' }}>Signed In</p>
+            <p style={{ margin: 0, fontSize: '0.82rem', fontWeight: 600, color: '#0f172a' }}>{leadUser?.name}</p>
+            <p style={{ margin: 0, fontSize: '0.7rem', color: '#64748b' }}>Signed In</p>
           </div>
           <button
             onClick={onSignOut}
             className="btn btn-secondary"
-            style={{ padding: '6px 10px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+            style={{ padding: '6px 10px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px', color: '#0f172a' }}
             title="Sign Out"
           >
             <LogOut size={14} /> Exit
@@ -477,19 +516,21 @@ export const PerformanceDashboard = ({
               <span style={{ fontSize: '0.75rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--color-orange)', letterSpacing: '0.8px' }}>
                 Task Management Portal
               </span>
-              <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.08)', color: '#fff' }}>
+              <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#e2e8f0', color: '#0f172a' }}>
                 Lead: {leadUser?.name}
               </span>
             </div>
-            <h1 style={{ fontSize: '1.9rem', fontWeight: 800, margin: '0 0 4px', color: '#fff' }}>
+            <h1 style={{ fontSize: '1.9rem', fontWeight: 800, margin: '0 0 4px', color: '#0f172a' }}>
               {activeTab === 'my_tasks'
                 ? `Tasks Assigned by ${leadUser?.name}`
                 : activeTab === 'awaiting_review'
-                ? 'Deliverables Awaiting Scorecard Evaluation'
+                ? 'Deliverables Awaiting Lead Review'
                 : activeTab === 'blocked_client_docs'
                 ? 'Deliverables Blocked on Client Documents'
                 : activeTab === 'compliance_calendar'
                 ? 'Statutory & Compliance Calendar'
+                : activeTab === 'monthly_reports'
+                ? 'Monthly Employee Performance Report Cards'
                 : activeTab === 'scorecards'
                 ? 'Official Task Scorecards Archive'
                 : 'All Company Tasks & Deliverables'}
@@ -497,7 +538,9 @@ export const PerformanceDashboard = ({
             <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--color-text-secondary)' }}>
               {activeTab === 'compliance_calendar'
                 ? 'Manage GST, Income Tax, TDS & Audit statutory deadlines, internal targets, and compliance tasks.'
-                : 'Assign tasks, monitor employee progress, evaluate completion, and generate official scorecards.'}
+                : activeTab === 'monthly_reports'
+                ? 'Generate, review, add lead feedback, finalize snapshots, and export monthly employee performance reports.'
+                : 'Assign tasks, monitor employee progress, review deliverables, and generate official scorecards.'}
             </p>
           </div>
 
@@ -506,15 +549,15 @@ export const PerformanceDashboard = ({
               type="button"
               onClick={() => setShowAlertsPanel(prev => !prev)}
               className="btn btn-secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 0.9rem', color: '#e2e8f0', borderColor: 'rgba(255,255,255,0.2)' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 0.9rem', color: '#0f172a', backgroundColor: '#ffffff', borderColor: '#cbd5e1' }}
             >
-              <Bell size={15} color={leadNotifications.length > 0 ? '#fbbf24' : '#94a3b8'} />
+              <Bell size={15} color={leadNotifications.length > 0 ? '#d97706' : '#64748b'} />
               Alerts ({leadNotifications.length})
             </button>
             <button
               onClick={onRefreshTasks}
               className="btn btn-secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 1rem', color: '#e2e8f0', borderColor: 'rgba(255,255,255,0.2)' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 1rem', color: '#0f172a', backgroundColor: '#ffffff', borderColor: '#cbd5e1' }}
             >
               <RefreshCw size={15} /> Refresh
             </button>
@@ -526,7 +569,7 @@ export const PerformanceDashboard = ({
               <Plus size={16} /> Assign Task
             </button>
 
-            {/* Lead Alerts Drawer */}
+            {/* Lead Alerts Drawer (Light Mode) */}
             {showAlertsPanel && (
               <div style={{
                 position: 'absolute',
@@ -536,34 +579,34 @@ export const PerformanceDashboard = ({
                 maxWidth: '90vw',
                 maxHeight: '420px',
                 overflowY: 'auto',
-                backgroundColor: '#0f172a',
-                border: '1px solid rgba(200,146,42,0.4)',
+                backgroundColor: '#ffffff',
+                border: '1px solid #cbd5e1',
                 borderRadius: '12px',
                 padding: '1rem',
                 zIndex: 500,
-                boxShadow: '0 20px 40px rgba(0,0,0,0.6)'
+                boxShadow: '0 20px 40px rgba(15,23,42,0.16)'
               }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
-                  <strong style={{ fontSize: '0.88rem', color: '#fff' }}>Compliance & Task Notifications</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', paddingBottom: '0.5rem', borderBottom: '1px solid #e2e8f0' }}>
+                  <strong style={{ fontSize: '0.88rem', color: '#0f172a' }}>Compliance & Task Notifications</strong>
                   <button
                     type="button"
                     onClick={onRunReminderCheck}
-                    style={{ padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(200,146,42,0.2)', border: '1px solid rgba(200,146,42,0.4)', color: '#fbbf24', borderRadius: '6px', cursor: 'pointer' }}
+                    style={{ padding: '4px 8px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#fef3c7', border: '1px solid #fcd34d', color: '#92400e', borderRadius: '6px', cursor: 'pointer' }}
                   >
                     Run Reminder Check
                   </button>
                 </div>
                 {leadNotifications.length === 0 ? (
-                  <p style={{ margin: '1rem 0', fontSize: '0.8rem', color: '#94a3b8', textAlign: 'center' }}>
+                  <p style={{ margin: '1rem 0', fontSize: '0.8rem', color: '#64748b', textAlign: 'center' }}>
                     No recent notifications. Click "Run Reminder Check" to check due deadlines.
                   </p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                     {leadNotifications.slice(0, 15).map((n, i) => (
-                      <div key={n.id || i} style={{ padding: '0.65rem 0.75rem', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.08)', fontSize: '0.78rem' }}>
-                        <div style={{ fontWeight: 700, color: '#fff', marginBottom: '2px' }}>{n.title}</div>
-                        <div style={{ color: '#cbd5e1', lineHeight: 1.4 }}>{String(n.message || '').replace(/<!--LEAD_ONLY:[^>]*-->/g, '').trim()}</div>
-                        <div style={{ color: '#64748b', fontSize: '0.68rem', marginTop: '4px' }}>
+                      <div key={n.id || i} style={{ padding: '0.65rem 0.75rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.78rem' }}>
+                        <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '2px' }}>{n.title}</div>
+                        <div style={{ color: '#475569', lineHeight: 1.4 }}>{String(n.message || '').replace(/<!--LEAD_ONLY:[^>]*-->/g, '').trim()}</div>
+                        <div style={{ color: '#94a3b8', fontSize: '0.68rem', marginTop: '4px' }}>
                           {n.created_at ? new Date(n.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                         </div>
                       </div>
@@ -587,13 +630,27 @@ export const PerformanceDashboard = ({
             onOpenDelayModal={onOpenDelayModal}
             onDeleteCalendarEntry={onDeleteCalendarEntry}
           />
+        ) : activeTab === 'monthly_reports' ? (
+          <MonthlyReportsView
+            leadUser={leadUser}
+            employees={employees}
+            performanceTasks={performanceTasks}
+            monthlyReports={monthlyReports}
+            loading={monthlyReportsLoading}
+            onGenerateSingleReport={onGenerateMonthlyReport}
+            onGenerateAllForMonth={onGenerateAllMonthlyReports}
+            onRunAutoMonthEnd={onRunAutoMonthEndReports}
+            onOpenReportModal={onOpenMonthlyReportModal}
+            onDownloadReportPdf={onDownloadMonthlyReportPdf}
+            onFinalizeReport={onFinalizeMonthlyReport}
+          />
         ) : (
         <>
-        {/* Compliance Deadlines Summary Strip on Lead/Admin Dashboard */}
+        {/* Compliance Deadlines Summary Strip (Light Mode) */}
         <div style={{
           padding: '1rem 1.25rem',
-          backgroundColor: '#0f172a',
-          border: '1px solid rgba(59,130,246,0.3)',
+          backgroundColor: '#eff6ff',
+          border: '1px solid #bfdbfe',
           borderRadius: '14px',
           marginBottom: '1.25rem',
           display: 'flex',
@@ -603,20 +660,20 @@ export const PerformanceDashboard = ({
           gap: '1rem'
         }}>
           <div>
-            <div style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: '#60a5fa', letterSpacing: '0.6px' }}>
+            <div style={{ fontSize: '0.7rem', fontWeight: 800, textTransform: 'uppercase', color: '#1d4ed8', letterSpacing: '0.6px' }}>
               Compliance Overview ({leadUser?.id === 'hr' ? 'Firm-Wide' : `${leadUser?.name}'s Scope`})
             </div>
-            <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.82rem', color: '#e2e8f0' }}>
+            <div style={{ display: 'flex', gap: '1.1rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.82rem', color: '#1e293b' }}>
               <span>Active: <strong>{compStats.active}</strong></span>
-              <span style={{ color: '#fbbf24' }}>Due ≤7d: <strong>{compStats.due7}</strong></span>
-              <span style={{ color: '#7dd3fc' }}>Due ≤15d: <strong>{compStats.due15}</strong></span>
-              <span style={{ color: compStats.overdue > 0 ? '#f87171' : '#94a3b8' }}>Overdue: <strong>{compStats.overdue}</strong></span>
-              <span style={{ color: '#c4b5fd' }}>Awaiting Review: <strong>{compStats.awaitingReview}</strong></span>
-              <span style={{ color: '#34d399' }}>Completed: <strong>{compStats.completed}</strong></span>
+              <span style={{ color: '#b45309' }}>Due ≤7d: <strong>{compStats.due7}</strong></span>
+              <span style={{ color: '#0369a1' }}>Due ≤15d: <strong>{compStats.due15}</strong></span>
+              <span style={{ color: compStats.overdue > 0 ? '#dc2626' : '#64748b' }}>Overdue: <strong>{compStats.overdue}</strong></span>
+              <span style={{ color: '#6d28d9' }}>Awaiting Review: <strong>{compStats.awaitingReview}</strong></span>
+              <span style={{ color: '#047857' }}>Completed: <strong>{compStats.completed}</strong></span>
             </div>
-            <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.74rem', color: '#94a3b8' }}>
+            <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '6px', fontSize: '0.74rem', color: '#475569' }}>
               {['GST', 'Income Tax', 'TDS', 'Audit'].map(cat => (
-                <span key={cat} style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: 'rgba(255,255,255,0.05)', color: '#cbd5e1' }}>
+                <span key={cat} style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: '#ffffff', border: '1px solid #cbd5e1', color: '#334155' }}>
                   {cat}: <strong>{compStats.byCat[cat] || 0}</strong>
                 </span>
               ))}
@@ -628,9 +685,9 @@ export const PerformanceDashboard = ({
             onClick={() => setActiveTab('compliance_calendar')}
             style={{
               padding: '0.55rem 1rem',
-              backgroundColor: 'rgba(59,130,246,0.18)',
-              border: '1px solid rgba(59,130,246,0.45)',
-              color: '#93c5fd',
+              backgroundColor: '#2563eb',
+              border: '1px solid #1d4ed8',
+              color: '#ffffff',
               borderRadius: '8px',
               cursor: 'pointer',
               fontSize: '0.82rem',
@@ -674,8 +731,8 @@ export const PerformanceDashboard = ({
 
           <div className="glass-card" style={{
             padding: '1.25rem',
-            border: myBlockedCount > 0 ? '1.5px solid rgba(245,158,11,0.6)' : undefined,
-            backgroundColor: myBlockedCount > 0 ? 'rgba(245,158,11,0.08)' : undefined,
+            border: myBlockedCount > 0 ? '1.5px solid #f59e0b' : undefined,
+            backgroundColor: myBlockedCount > 0 ? '#fffbeb' : undefined,
             cursor: 'pointer'
           }}
           onClick={() => setActiveTab('blocked_client_docs')}
@@ -684,12 +741,12 @@ export const PerformanceDashboard = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <p style={{ margin: 0, fontSize: '0.75rem', color: myBlockedCount > 0 ? '#fde68a' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: myBlockedCount > 0 ? 700 : 500 }}>Blocked: Client Docs</p>
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: myBlockedCount > 0 ? '#b45309' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: myBlockedCount > 0 ? 700 : 500 }}>Blocked: Client Docs</p>
                   {myBlockedCount > 0 && <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />}
                 </div>
-                <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#f59e0b' }}>{myBlockedCount}</h3>
+                <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#d97706' }}>{myBlockedCount}</h3>
               </div>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(245,158,11,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f59e0b' }}>
+              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#d97706' }}>
                 <Clock size={20} />
               </div>
             </div>
@@ -697,8 +754,8 @@ export const PerformanceDashboard = ({
 
           <div className="glass-card" style={{
             padding: '1.25rem',
-            border: myAwaitingCount > 0 ? '1.5px solid rgba(139,92,246,0.6)' : undefined,
-            backgroundColor: myAwaitingCount > 0 ? 'rgba(139,92,246,0.08)' : undefined,
+            border: myAwaitingCount > 0 ? '1.5px solid #8b5cf6' : undefined,
+            backgroundColor: myAwaitingCount > 0 ? '#f5f3ff' : undefined,
             cursor: 'pointer'
           }}
           onClick={() => setActiveTab('awaiting_review')}
@@ -707,12 +764,12 @@ export const PerformanceDashboard = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Awaiting Review</p>
-                  {myAwaitingCount > 0 && <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#a78bfa' }} />}
+                  <p style={{ margin: 0, fontSize: '0.75rem', color: '#6d28d9', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Awaiting Review</p>
+                  {myAwaitingCount > 0 && <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#7c3aed' }} />}
                 </div>
-                <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#c4b5fd' }}>{myAwaitingCount}</h3>
+                <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#6d28d9' }}>{myAwaitingCount}</h3>
               </div>
-              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(139,92,246,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#a78bfa' }}>
+              <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: '#ede9fe', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#6d28d9' }}>
                 <FileText size={20} />
               </div>
             </div>
@@ -745,47 +802,47 @@ export const PerformanceDashboard = ({
           </div>
         </div>
 
-        {/* Lead Review & Revision Workflow Metrics Strip */}
+        {/* Lead Review & Revision Workflow Metrics Strip (Light Mode) */}
         <div className="glass-card" style={{
           padding: '1rem 1.25rem',
           marginBottom: '1.25rem',
-          border: '1px solid rgba(139,92,246,0.28)',
-          background: 'linear-gradient(135deg, rgba(139,92,246,0.08) 0%, rgba(15,23,42,0.4) 100%)'
+          border: '1px solid #ddd6fe',
+          background: 'linear-gradient(135deg, #f5f3ff 0%, #ffffff 100%)'
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
-            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+            <span style={{ fontSize: '0.72rem', fontWeight: 800, color: '#6d28d9', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
               🔍 Lead Review & Revision Pipeline Metrics
             </span>
-            <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+            <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
               Reflects current employee / reviewer / category / date filters
             </span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '0.75rem' }}>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Awaiting Review</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#c4b5fd' }}>{reviewMetrics.awaitingReview}</div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>Awaiting Review</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#6d28d9' }}>{reviewMetrics.awaitingReview}</div>
             </div>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Under Review</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#38bdf8' }}>{reviewMetrics.underReview}</div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>Under Review</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0284c7' }}>{reviewMetrics.underReview}</div>
             </div>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Rework Required</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fb923c' }}>{reviewMetrics.reworkRequired}</div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>Rework Required</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#ea580c' }}>{reviewMetrics.reworkRequired}</div>
             </div>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Approved This Month</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#10b981' }}>{reviewMetrics.approvedThisMonth}</div>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>Approved This Month</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f9d6e' }}>{reviewMetrics.approvedThisMonth}</div>
             </div>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>First-Time Approval Rate</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#fbbf24' }}>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>First-Time Approval Rate</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#b45309' }}>
                 {reviewMetrics.firstTimeApprovalRate !== null ? `${reviewMetrics.firstTimeApprovalRate}%` : '—'}
               </div>
             </div>
-            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-              <div style={{ fontSize: '0.68rem', color: 'var(--color-text-muted)', textTransform: 'uppercase' }}>Avg Review Turnaround</div>
-              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#e2e8f0' }}>
+            <div style={{ padding: '8px 12px', borderRadius: '8px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0' }}>
+              <div style={{ fontSize: '0.68rem', color: '#64748b', textTransform: 'uppercase' }}>Avg Review Turnaround</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#0f172a' }}>
                 {reviewMetrics.avgTurnaroundStr || '—'}
               </div>
             </div>
@@ -938,7 +995,7 @@ export const PerformanceDashboard = ({
                       className="glass-card"
                       style={{
                         padding: '1.35rem',
-                        border: '1px solid rgba(255,255,255,0.08)',
+                        border: '1px solid #e2e8f0',
                         display: 'flex',
                         flexDirection: 'column',
                         justifyContent: 'space-between',
@@ -948,10 +1005,10 @@ export const PerformanceDashboard = ({
                       <div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
                           <div>
-                            <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                            <span style={{ fontSize: '0.72rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                               {t.category || 'Deliverable'}
                             </span>
-                            <h4 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 700, color: '#fff' }}>
+                            <h4 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
                               {t.title}
                             </h4>
                           </div>
@@ -968,31 +1025,31 @@ export const PerformanceDashboard = ({
                         </div>
 
                         {/* Employee info */}
-                        <div style={{ padding: '8px 10px', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)', marginBottom: '10px' }}>
-                          <p style={{ margin: 0, fontWeight: 700, fontSize: '0.85rem', color: '#fff' }}>{t.employee_name}</p>
-                          <p style={{ margin: '1px 0 0', fontSize: '0.72rem', color: 'var(--color-text-secondary)' }}>
+                        <div style={{ padding: '8px 10px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
+                          <p style={{ margin: 0, fontWeight: 700, fontSize: '0.85rem', color: '#0f172a' }}>{t.employee_name}</p>
+                          <p style={{ margin: '1px 0 0', fontSize: '0.72rem', color: '#64748b' }}>
                             {t.employee_code || 'EMP'} • {t.employee_position || 'Associate'}
                           </p>
                         </div>
 
                         {/* Score breakdown bar */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Score Rating</span>
+                          <span style={{ fontSize: '0.75rem', color: '#475569' }}>Score Rating</span>
                           <span style={{ fontWeight: 800, fontSize: '0.85rem', color: gradeColor }}>
                             {sc.totalScore || 0} / 50 ({pct}%)
                           </span>
                         </div>
-                        <div style={{ width: '100%', height: '6px', backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
+                        <div style={{ width: '100%', height: '6px', backgroundColor: '#e2e8f0', borderRadius: '3px', overflow: 'hidden' }}>
                           <div style={{ width: `${pct}%`, height: '100%', backgroundColor: gradeColor, borderRadius: '3px' }} />
                         </div>
 
-                        <div style={{ marginTop: '10px', fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
-                          Evaluator: <strong style={{ color: '#fff' }}>{sc.evaluatorName || 'Task Lead'}</strong> •{' '}
-                          {new Date(sc.evaluationDate || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                        <div style={{ marginTop: '10px', fontSize: '0.75rem', color: '#64748b' }}>
+                          Evaluator: <strong style={{ color: '#0f172a' }}>{sc.evaluatorName || 'Task Lead'}</strong> •{' '}
+                          {new Date(sc.evaluationDate || renderNowMs).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                         </div>
                       </div>
 
-                      <div style={{ display: 'flex', gap: '0.5rem', paddingTop: '10px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                      <div style={{ display: 'flex', gap: '0.5rem', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
                         <button
                           type="button"
                           onClick={() => onOpenScorecardModal(t, 'view')}
@@ -1236,23 +1293,23 @@ export const PerformanceDashboard = ({
                             ) : null}
                           </div>
 
-                          <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 4px', color: '#fff' }}>
+                          <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 4px', color: '#0f172a' }}>
                             {task.title}
                           </h3>
 
                           {task.description && (
-                            <p style={{ margin: '0 0 6px', fontSize: '0.85rem', color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
+                            <p style={{ margin: '0 0 6px', fontSize: '0.85rem', color: '#475569', lineHeight: 1.55 }}>
                               {task.description}
                             </p>
                           )}
                         </div>
 
-                        {/* Assigned Employee & Metadata */}
+                        {/* Assigned Employee & Metadata (Light Mode) */}
                         <div style={{
                           padding: '8px 12px',
-                          backgroundColor: 'rgba(255,255,255,0.02)',
+                          backgroundColor: '#f8fafc',
                           borderRadius: '8px',
-                          border: '1px solid rgba(255,255,255,0.06)',
+                          border: '1px solid #e2e8f0',
                           minWidth: '205px',
                           fontSize: '0.78rem'
                         }}>
@@ -1261,82 +1318,83 @@ export const PerformanceDashboard = ({
                               {(task.employee_name || 'E').charAt(0)}
                             </div>
                             <div>
-                              <div style={{ fontWeight: 700, color: '#fff', fontSize: '0.82rem' }}>{task.employee_name}</div>
-                              <div style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>{task.employee_code || 'EMP'} • {task.employee_position || 'Associate'}</div>
+                              <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '0.82rem' }}>{task.employee_name}</div>
+                              <div style={{ color: '#64748b', fontSize: '0.72rem' }}>{task.employee_code || 'EMP'} • {task.employee_position || 'Associate'}</div>
                             </div>
                           </div>
-                          <div style={{ borderTop: '1px solid rgba(255,255,255,0.04)', paddingTop: '4px', marginTop: '4px', color: 'var(--color-text-secondary)' }}>
-                            Assigned By: <strong style={{ color: '#fff' }}>{task.assigned_by || leadUser?.name}</strong>
+                          <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '4px', marginTop: '4px', color: '#475569' }}>
+                            Assigned By: <strong style={{ color: '#0f172a' }}>{task.assigned_by || leadUser?.name}</strong>
                           </div>
-                          <div style={{ color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                            Reviewer: <strong style={{ color: '#c4b5fd' }}>{rev.current_reviewer || task.compliance?.reviewing_lead || task.assigned_by || leadUser?.name}</strong>
+                          <div style={{ color: '#475569', marginTop: '2px' }}>
+                            Reviewer: <strong style={{ color: '#6d28d9' }}>{rev.current_reviewer || task.compliance?.reviewing_lead || task.assigned_by || leadUser?.name}</strong>
                           </div>
-                          <div style={{ color: 'var(--color-text-secondary)', marginTop: '2px' }}>
-                            Due Date: <strong style={{ color: isOverdue ? '#ef4444' : '#fff' }}>{task.due_date}</strong>
+                          <div style={{ color: '#475569', marginTop: '2px' }}>
+                            Due Date: <strong style={{ color: isOverdue ? '#dc2626' : '#0f172a' }}>{task.due_date}</strong>
                           </div>
                         </div>
                       </div>
 
-                      {/* Compliance Statutory & Internal Deadlines Bar */}
+                      {/* Compliance Statutory & Internal Deadlines Bar (Light Mode) */}
                       {(task.is_compliance || task.compliance) && (
                         <div style={{
                           padding: '10px 14px',
-                          backgroundColor: 'rgba(59,130,246,0.08)',
+                          backgroundColor: '#eff6ff',
                           borderRadius: '8px',
-                          border: '1px solid rgba(59,130,246,0.28)',
+                          border: '1px solid #bfdbfe',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
                           flexWrap: 'wrap',
                           gap: '0.75rem',
-                          fontSize: '0.78rem'
+                          fontSize: '0.78rem',
+                          color: '#1e293b'
                         }}>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.85rem', alignItems: 'center' }}>
                             <span>
-                              Client: <strong style={{ color: '#fbbf24' }}>{task.compliance?.client_name || 'Client'}</strong>
+                              Client: <strong style={{ color: '#b45309' }}>{task.compliance?.client_name || 'Client'}</strong>
                             </span>
                             {task.compliance?.subcategory && (
-                              <span>Type: <strong style={{ color: '#fff' }}>{task.compliance.subcategory}</strong></span>
+                              <span>Type: <strong style={{ color: '#0f172a' }}>{task.compliance.subcategory}</strong></span>
                             )}
                             {task.compliance?.financial_year && (
                               <span>
-                                Period: <strong style={{ color: '#e2e8f0' }}>{task.compliance.financial_year}{task.compliance?.assessment_year && task.compliance.assessment_year !== 'N/A' ? ` / ${task.compliance.assessment_year}` : ''}</strong>
+                                Period: <strong style={{ color: '#334155' }}>{task.compliance.financial_year}{task.compliance?.assessment_year && task.compliance.assessment_year !== 'N/A' ? ` / ${task.compliance.assessment_year}` : ''}</strong>
                               </span>
                             )}
                             <span>
-                              ⚖️ Statutory Due: <strong style={{ color: '#fbbf24' }}>{formatDisplayDate(task.compliance?.statutory_due_date)}</strong>
+                              ⚖️ Statutory Due: <strong style={{ color: '#b45309' }}>{formatDisplayDate(task.compliance?.statutory_due_date)}</strong>
                               {task.compliance?.statutory_date_source && (
-                                <span style={{ color: '#94a3b8', marginLeft: '4px' }}>({task.compliance.statutory_date_source === 'imported' ? 'Imported' : 'Manual'})</span>
+                                <span style={{ color: '#64748b', marginLeft: '4px' }}>({task.compliance.statutory_date_source === 'imported' ? 'Imported' : 'Manual'})</span>
                               )}
                             </span>
                             <span>
-                              🎯 Internal Target: <strong style={{ color: '#7dd3fc' }}>{formatDisplayDate(task.compliance?.internal_target_date || task.due_date)}</strong>
+                              🎯 Internal Target: <strong style={{ color: '#0369a1' }}>{formatDisplayDate(task.compliance?.internal_target_date || task.due_date)}</strong>
                             </span>
                           </div>
                           {Array.isArray(task.compliance?.required_docs_checklist) && task.compliance.required_docs_checklist.length > 0 && (
-                            <span style={{ color: '#cbd5e1' }}>
+                            <span style={{ color: '#334155' }}>
                               Docs: <strong>{task.compliance.required_docs_checklist.filter(d => d.received).length}/{task.compliance.required_docs_checklist.length}</strong>
                             </span>
                           )}
                         </div>
                       )}
 
-                      {/* Client Document Delay Active Banner */}
+                      {/* Client Document Delay Active Banner (Light Mode) */}
                       {(isBlocked || task.client_delay?.is_delayed) && (
                         <div style={{
                           padding: '12px 14px',
-                          backgroundColor: 'rgba(245,158,11,0.09)',
+                          backgroundColor: '#fffbeb',
                           borderRadius: '8px',
-                          border: '1px solid rgba(245,158,11,0.35)',
+                          border: '1px solid #fcd34d',
                           fontSize: '0.82rem'
                         }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                              <span style={{ fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.5px' }}>
+                              <span style={{ fontWeight: 800, color: '#b45309', textTransform: 'uppercase', fontSize: '0.75rem', letterSpacing: '0.5px' }}>
                                 ⏳ Waiting For Client Documents
                               </span>
                               {task.client_delay?.current_delay?.reported_at && (
-                                <span style={{ padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.25)', color: '#fbbf24' }}>
+                                <span style={{ padding: '2px 8px', borderRadius: '12px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#fde68a', color: '#92400e' }}>
                                   Blocked since {new Date(task.client_delay.current_delay.reported_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                                 </span>
                               )}
@@ -1345,14 +1403,14 @@ export const PerformanceDashboard = ({
                               type="button"
                               onClick={() => onOpenDelayModal && onOpenDelayModal(task)}
                               className="btn btn-secondary"
-                              style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#fde68a', display: 'flex', alignItems: 'center', gap: '4px' }}
+                              style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#92400e', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', gap: '4px' }}
                             >
                               📋 Manage Delay & Follow-ups
                             </button>
                           </div>
 
                           {task.client_delay?.current_delay?.description && (
-                            <p style={{ margin: '0 0 8px', color: '#fef3c7', fontSize: '0.82rem', lineHeight: 1.5 }}>
+                            <p style={{ margin: '0 0 8px', color: '#78350f', fontSize: '0.82rem', lineHeight: 1.5 }}>
                               <strong>Required:</strong> {task.client_delay.current_delay.description}
                             </p>
                           )}
@@ -1368,9 +1426,9 @@ export const PerformanceDashboard = ({
                                     borderRadius: '4px',
                                     fontSize: '0.72rem',
                                     fontWeight: 600,
-                                    backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)',
-                                    color: doc.received ? '#10b981' : '#fca5a5',
-                                    border: `1px solid ${doc.received ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`
+                                    backgroundColor: doc.received ? '#ecfdf5' : '#fef2f2',
+                                    color: doc.received ? '#047857' : '#b91c1c',
+                                    border: `1px solid ${doc.received ? '#a7f3d0' : '#fecaca'}`
                                   }}>
                                     {doc.received ? '✓ ' : '✗ '}{doc.name}
                                   </span>
@@ -1381,14 +1439,14 @@ export const PerformanceDashboard = ({
 
                           {/* Latest Follow-up */}
                           {task.client_delay?.current_delay?.follow_ups?.length > 0 && (
-                            <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#fde68a' }}>
+                            <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#92400e' }}>
                               <strong>Latest Follow-up:</strong> ({task.client_delay.current_delay.follow_ups.slice(-1)[0].method} on {task.client_delay.current_delay.follow_ups.slice(-1)[0].date}): {task.client_delay.current_delay.follow_ups.slice(-1)[0].remarks}
                             </div>
                           )}
                         </div>
                       )}
 
-                      {/* Latest Lead Review / Rework Status Banner */}
+                      {/* Latest Lead Review / Rework Status Banner (Light Mode) */}
                       {(isRework || latestDecision) && (() => {
                         const reviewObj = isRework && rev.active_rework
                           ? {
@@ -1411,22 +1469,22 @@ export const PerformanceDashboard = ({
                         return (
                           <div style={{
                             padding: '10px 14px',
-                            backgroundColor: isApprovedBanner ? 'rgba(16,185,129,0.08)' : 'rgba(249,115,22,0.1)',
+                            backgroundColor: isApprovedBanner ? '#ecfdf5' : '#fff7ed',
                             borderRadius: '8px',
-                            border: isApprovedBanner ? '1px solid rgba(16,185,129,0.3)' : '1px solid rgba(249,115,22,0.4)',
+                            border: isApprovedBanner ? '1px solid #a7f3d0' : '1px solid #fdba74',
                             fontSize: '0.8rem'
                           }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '4px' }}>
-                              <span style={{ fontWeight: 800, color: isApprovedBanner ? '#34d399' : '#fb923c', textTransform: 'uppercase', fontSize: '0.72rem' }}>
+                              <span style={{ fontWeight: 800, color: isApprovedBanner ? '#047857' : '#c2410c', textTransform: 'uppercase', fontSize: '0.72rem' }}>
                                 {isApprovedBanner ? '✅ Lead Review Approved' : '↩️ Rework Requested by Lead'}
                                 {reviewObj.reviewer_name ? ` • By ${reviewObj.reviewer_name}` : ''}
                               </span>
-                              <span style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+                              <span style={{ color: '#64748b', fontSize: '0.72rem' }}>
                                 {reviewObj.reviewed_at ? new Date(reviewObj.reviewed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                               </span>
                             </div>
                             {reviewObj.comments && (
-                              <p style={{ margin: '0 0 4px', color: '#f1f5f9', lineHeight: 1.45 }}>
+                              <p style={{ margin: '0 0 4px', color: '#1e293b', lineHeight: 1.45 }}>
                                 {reviewObj.comments}
                               </p>
                             )}
@@ -1437,9 +1495,9 @@ export const PerformanceDashboard = ({
                                     padding: '2px 8px',
                                     borderRadius: '4px',
                                     fontSize: '0.72rem',
-                                    backgroundColor: chk.done ? 'rgba(16,185,129,0.18)' : 'rgba(249,115,22,0.18)',
-                                    color: chk.done ? '#34d399' : '#fdba74',
-                                    border: `1px solid ${chk.done ? 'rgba(16,185,129,0.35)' : 'rgba(249,115,22,0.35)'}`
+                                    backgroundColor: chk.done ? '#ecfdf5' : '#ffedd5',
+                                    color: chk.done ? '#047857' : '#9a3412',
+                                    border: `1px solid ${chk.done ? '#a7f3d0' : '#fdba74'}`
                                   }}>
                                     {chk.done ? '✓ ' : '☐ '}{chk.text}
                                   </span>
@@ -1450,24 +1508,24 @@ export const PerformanceDashboard = ({
                         );
                       })()}
 
-                      {/* Employee Submission Handover Notes (if submitted or completed) */}
+                      {/* Employee Submission Handover Notes (Light Mode) */}
                       {task.submission_notes && (
                         <div style={{
                           padding: '10px 14px',
-                          backgroundColor: 'rgba(139,92,246,0.08)',
+                          backgroundColor: '#f5f3ff',
                           borderRadius: '8px',
-                          border: '1px solid rgba(139,92,246,0.25)',
+                          border: '1px solid #ddd6fe',
                           fontSize: '0.82rem'
                         }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                            <span style={{ fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', fontSize: '0.72rem' }}>
+                            <span style={{ fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase', fontSize: '0.72rem' }}>
                               Employee Completion Handover
                             </span>
-                            <span style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+                            <span style={{ color: '#64748b', fontSize: '0.72rem' }}>
                               {task.submitted_at ? new Date(task.submitted_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                             </span>
                           </div>
-                          <p style={{ margin: 0, color: '#e2e8f0', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+                          <p style={{ margin: 0, color: '#1e293b', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
                             "{task.submission_notes}"
                           </p>
                           {task.deliverable_url && (
@@ -1476,7 +1534,7 @@ export const PerformanceDashboard = ({
                                 href={task.deliverable_url.startsWith('http') ? task.deliverable_url : `https://${task.deliverable_url}`}
                                 target="_blank"
                                 rel="noreferrer"
-                                style={{ color: 'var(--color-orange)', fontSize: '0.78rem', textDecoration: 'underline' }}
+                                style={{ color: '#b45309', fontSize: '0.78rem', textDecoration: 'underline', fontWeight: 600 }}
                               >
                                 🔗 Open Attached Deliverable / Resource ↗
                               </a>
@@ -1485,13 +1543,13 @@ export const PerformanceDashboard = ({
                         </div>
                       )}
 
-                      {/* Scorecard Preview (if evaluated) */}
+                      {/* Scorecard Preview (Light Mode) */}
                       {task.scorecard && (
                         <div style={{
                           padding: '10px 14px',
-                          backgroundColor: 'rgba(16,185,129,0.08)',
+                          backgroundColor: '#ecfdf5',
                           borderRadius: '8px',
-                          border: '1px solid rgba(16,185,129,0.25)',
+                          border: '1px solid #a7f3d0',
                           display: 'flex',
                           justifyContent: 'space-between',
                           alignItems: 'center',
@@ -1501,17 +1559,17 @@ export const PerformanceDashboard = ({
                         }}>
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
-                              <span style={{ fontWeight: 800, color: '#10b981', fontSize: '0.88rem' }}>
+                              <span style={{ fontWeight: 800, color: '#047857', fontSize: '0.88rem' }}>
                                 {task.scorecard.grade || 'Grade A'} — {task.scorecard.gradeLabel || 'Evaluated'}
                               </span>
-                              <span style={{ color: 'var(--color-text-secondary)' }}>•</span>
-                              <span style={{ fontWeight: 700, color: '#fff' }}>
+                              <span style={{ color: '#64748b' }}>•</span>
+                              <span style={{ fontWeight: 700, color: '#0f172a' }}>
                                 {task.scorecard.totalScore || 0} / 50 ({task.scorecard.percentage || 0}%)
                               </span>
                             </div>
-                            <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.75rem' }}>
+                            <div style={{ color: '#475569', fontSize: '0.75rem' }}>
                               Evaluated by <strong>{task.scorecard.evaluatorName || leadUser?.name}</strong> on{' '}
-                              {new Date(task.scorecard.evaluationDate || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                              {new Date(task.scorecard.evaluationDate || renderNowMs).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                             </div>
                           </div>
 
@@ -1519,7 +1577,7 @@ export const PerformanceDashboard = ({
                             type="button"
                             onClick={() => onOpenScorecardModal(task, 'view')}
                             className="btn btn-secondary"
-                            style={{ padding: '5px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(16,185,129,0.4)', color: '#10b981' }}
+                            style={{ padding: '5px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#10b981', color: '#047857', backgroundColor: '#ffffff' }}
                           >
                             <Award size={14} /> View Scorecard
                           </button>
@@ -1527,7 +1585,7 @@ export const PerformanceDashboard = ({
                       )}
 
                       {/* Card Bottom Actions */}
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                           <select
                             value={task.status}
@@ -1536,9 +1594,9 @@ export const PerformanceDashboard = ({
                               padding: '4px 8px',
                               borderRadius: '6px',
                               fontSize: '0.75rem',
-                              backgroundColor: 'rgba(255,255,255,0.05)',
-                              color: '#fff',
-                              border: '1px solid rgba(255,255,255,0.15)',
+                              backgroundColor: '#ffffff',
+                              color: '#0f172a',
+                              border: '1px solid #cbd5e1',
                               cursor: 'pointer'
                             }}
                           >

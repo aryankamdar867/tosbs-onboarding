@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import * as XLSX from "xlsx";
 import supabase from './lib/supabaseClient';
 import LineChart from './components/LineChart';
@@ -17,6 +17,8 @@ import ClientDelayModal from './components/ClientDelayModal';
 import ComplianceCalendarModal from './components/ComplianceCalendarModal';
 import ComplianceConfigModal from './components/ComplianceConfigModal';
 import ReviewModal from './components/ReviewModal';
+import MonthlyReportModal from './components/MonthlyReportModal';
+import MonthlyReportsView from './components/MonthlyReportsView';
 import {
   DEFAULT_COMPLIANCE_CATEGORIES,
   DEFAULT_REMINDER_SETTINGS,
@@ -54,6 +56,14 @@ import {
   syncOfferLetterWithEmployee,
   syncExitLetterWithEmployee
 } from './utils/letterHelpers';
+import {
+  computeMonthlyEmployeeReport,
+  getPreviousMonthStr,
+  getPendingMonthEndAutoMonths,
+  canManageMonthlyReports,
+  canFinalizeMonthlyReport,
+  canAcknowledgeMonthlyReport
+} from './utils/monthlyReportHelpers';
 import { saveAs } from "file-saver";
 import {
   Users, UserCheck, ShieldAlert, Award,
@@ -62,7 +72,7 @@ import {
   Lock, ArrowRight, MapPin, Building, CreditCard, Bell, CalendarDays, Gift,
   UserMinus, AlertCircle, Calendar, FileCheck, Printer, Download,
   StickyNote, Pin, Tag, Edit3, TrendingUp, Target, CheckSquare, Star, Send,
-  Mail, Loader2, History, RotateCcw
+  Mail, Loader2, History, RotateCcw, BarChart2
 } from 'lucide-react';
 // Festival calendar — auto-checked against today's date, no manual entry needed.
 // Fixed-date festivals repeat every year. Movable ones (Holi, Eid, Diwali, etc.)
@@ -369,6 +379,14 @@ function App() {
   const [employeeTasks, setEmployeeTasks] = useState([]);
   const [employeePerformanceLoading, setEmployeePerformanceLoading] = useState(false);
 
+  // Phase 4: Monthly Employee Performance Report Cards State
+  const [monthlyReports, setMonthlyReports] = useState([]);
+  const [monthlyReportsLoading, setMonthlyReportsLoading] = useState(false);
+  const [isMonthlyReportModalOpen, setIsMonthlyReportModalOpen] = useState(false);
+  const [selectedMonthlyReport, setSelectedMonthlyReport] = useState(null);
+  const [monthlyReportAutoPrint, setMonthlyReportAutoPrint] = useState(false);
+  const autoMonthEndCheckedRef = useRef('');
+
   // Compliance Calendar & Deadlines State (Phase 2)
   const [complianceEntries, setComplianceEntries] = useState([]);
   const [complianceConfig, setComplianceConfig] = useState({
@@ -588,15 +606,36 @@ function App() {
     loadPayrollSnapshots();
   }, []);
 
-  useEffect(() => { if (hrUser) { loadEmployees(); loadHrResignations(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadComplianceData(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
+  useEffect(() => { if (hrUser) { loadEmployees(); loadHrResignations(); loadAllOfferLetters(); loadAllExitLetters(); loadHrNotes(); loadPerformanceData(); loadComplianceData(); loadMonthlyReports(); loadHrCelebrations(); loadHolidays(); loadPayrollSnapshots(); } }, [hrUser]);
 
   useEffect(() => {
     if (activeEmployee?.id) {
       loadEmployeeOfferLetter(activeEmployee.id);
       loadEmployeeExitLetters(activeEmployee.id);
       loadEmployeePerformanceData(activeEmployee.id);
+      loadMonthlyReports(activeEmployee.id);
     }
   }, [activeEmployee?.id]);
+
+  // Phase 4: Automatic month-end Draft report generation (runs once per authorized session when data finishes loading)
+  useEffect(() => {
+    const actor = leadUser || hrUser;
+    if (!actor || !canManageMonthlyReports(actor)) return;
+    if (performanceLoading || monthlyReportsLoading) return;
+    if (!employees || employees.length === 0) return;
+
+    const sessionKey = `${actor.email || actor.name}_${getPendingMonthEndAutoMonths().join(',')}`;
+    if (autoMonthEndCheckedRef.current === sessionKey) return;
+
+    const timer = setTimeout(() => {
+      if (autoMonthEndCheckedRef.current === sessionKey) return;
+      autoMonthEndCheckedRef.current = sessionKey;
+      handleRunAutoMonthEndReports({ silent: true });
+    }, 900);
+
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadUser, hrUser, employees.length, performanceLoading, monthlyReportsLoading]);
 
   const validateInviteToken = async (tokenInput) => {
     if (!tokenInput) return;
@@ -743,6 +782,7 @@ function App() {
       setCurrentView('performance-dashboard');
       loadPerformanceData();
       loadComplianceData();
+      loadMonthlyReports();
       loadEmployees();
     } else {
       setPerfLoginError('Invalid username or password for Task Management portal.');
@@ -769,6 +809,7 @@ function App() {
       setCurrentView('hr-dashboard');
       loadHrCelebrations();
       loadPerformanceData();
+      loadMonthlyReports();
     } else {
       setHrLoginError('Invalid username or password. The HR portal can only be accessed by authorized HR personnel.');
     }
@@ -4294,6 +4335,364 @@ const loadReimbursements = async (empId) => {
     }
   };
 
+  // ---------- Phase 4: Monthly Employee Performance Report Cards Handlers ----------
+  const loadMonthlyReports = async (empId = null) => {
+    setMonthlyReportsLoading(true);
+    try {
+      let query = supabase
+        .from('employee_documents')
+        .select('*')
+        .eq('document_type', 'monthly_report')
+        .order('uploaded_at', { ascending: false });
+
+      if (empId) {
+        query = query.eq('employee_id', empId);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+
+      const parsed = [];
+      for (const doc of (data || [])) {
+        try {
+          if (typeof doc.file_url === 'string' && doc.file_url.startsWith('{')) {
+            const payload = JSON.parse(doc.file_url);
+            // Enforce employee-side security: employees only receive finalized reports
+            if (empId && payload.status !== 'finalized') continue;
+            parsed.push({
+              ...payload,
+              doc_id: doc.id,
+              employee_id: payload.employee_id || doc.employee_id
+            });
+          }
+        } catch (e) {
+          console.error('Error parsing monthly report JSON:', e);
+        }
+      }
+
+      setMonthlyReports(parsed);
+      return parsed;
+    } catch (err) {
+      console.error('Error loading monthly reports:', err);
+      return [];
+    } finally {
+      setMonthlyReportsLoading(false);
+    }
+  };
+
+  const upsertMonthlyReportDoc = async (reportPayload) => {
+    const now = new Date().toISOString();
+    const fileName = `TOSBS_Monthly_Report_${reportPayload.month}_${reportPayload.employee_id}.json`;
+
+    // Check existing record by employee_id + document_type + file_name
+    const { data: existingRows } = await supabase
+      .from('employee_documents')
+      .select('id, file_url')
+      .eq('employee_id', reportPayload.employee_id)
+      .eq('document_type', 'monthly_report')
+      .eq('file_name', fileName);
+
+    const serialized = JSON.stringify({
+      ...reportPayload,
+      doc_id: existingRows?.[0]?.id || reportPayload.doc_id || null
+    });
+
+    if (existingRows && existingRows.length > 0) {
+      const { error } = await supabase
+        .from('employee_documents')
+        .update({
+          file_url: serialized,
+          uploaded_at: now
+        })
+        .eq('id', existingRows[0].id);
+      if (error) throw error;
+      return { ...reportPayload, doc_id: existingRows[0].id };
+    }
+
+    const { data: insData, error: insErr } = await supabase
+      .from('employee_documents')
+      .insert([{
+        employee_id: reportPayload.employee_id,
+        document_type: 'monthly_report',
+        file_name: fileName,
+        file_url: serialized,
+        uploaded_at: now
+      }])
+      .select();
+    if (insErr) throw insErr;
+    return { ...reportPayload, doc_id: insData?.[0]?.id || null };
+  };
+
+  const handleGenerateMonthlyReport = async (
+    emp,
+    monthStr,
+    { mode = 'manual', tasksOverride = null, reportsOverride = null } = {}
+  ) => {
+    const actor = leadUser || hrUser;
+    if (!canManageMonthlyReports(actor)) {
+      alert('Unauthorized: Only authorized Leads or HR Admin can generate monthly performance reports.');
+      return null;
+    }
+
+    const currentReports = reportsOverride || monthlyReports;
+    const tasksList = tasksOverride || performanceTasks;
+    const existing = currentReports.find(r => r.employee_id === emp.id && r.month === monthStr);
+    if (existing?.status === 'finalized') {
+      alert(`Monthly report for ${emp.full_name} (${monthStr}) is already finalized and locked.`);
+      return existing;
+    }
+
+    const prevMonthStr = getPreviousMonthStr(monthStr);
+    const savedPrev = currentReports.find(r => r.employee_id === emp.id && r.month === prevMonthStr) || null;
+    const computedPrev =
+      savedPrev ||
+      computeMonthlyEmployeeReport({
+        employee: emp,
+        monthStr: prevMonthStr,
+        tasks: tasksList,
+        generatedBy: 'Comparison Lookup'
+      });
+
+    const draftPayload = computeMonthlyEmployeeReport({
+      employee: emp,
+      monthStr,
+      tasks: tasksList,
+      previousReport: computedPrev,
+      generatedBy: mode === 'auto' ? 'System Auto (Month-End)' : (actor?.name || 'Lead / HR Admin'),
+      generationMode: mode,
+      existingReport: existing
+    });
+
+    const saved = await upsertMonthlyReportDoc(draftPayload);
+    setMonthlyReports(prev => {
+      const idx = prev.findIndex(r => r.employee_id === saved.employee_id && r.month === saved.month);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = saved;
+        return next;
+      }
+      return [saved, ...prev];
+    });
+    return saved;
+  };
+
+  const handleGenerateAllMonthlyReports = async (monthStr, targetEmployees = []) => {
+    const actor = leadUser || hrUser;
+    if (!canManageMonthlyReports(actor)) {
+      alert('Unauthorized: Only authorized Leads or HR Admin can generate monthly reports.');
+      return;
+    }
+    let createdOrUpdated = 0;
+    let skippedFinalized = 0;
+    const updatedList = [...monthlyReports];
+
+    for (const emp of targetEmployees) {
+      const existing = updatedList.find(r => r.employee_id === emp.id && r.month === monthStr);
+      if (existing?.status === 'finalized') {
+        skippedFinalized += 1;
+        continue;
+      }
+      const saved = await handleGenerateMonthlyReport(emp, monthStr, {
+        mode: 'manual',
+        reportsOverride: updatedList
+      });
+      if (saved) {
+        const idx = updatedList.findIndex(r => r.employee_id === saved.employee_id && r.month === saved.month);
+        if (idx >= 0) updatedList[idx] = saved;
+        else updatedList.unshift(saved);
+        createdOrUpdated += 1;
+      }
+    }
+
+    alert(
+      `Generated/updated ${createdOrUpdated} draft monthly report(s) for ${monthStr}.${skippedFinalized > 0 ? ` Skipped ${skippedFinalized} already finalized snapshot(s).` : ''}`
+    );
+  };
+
+  const handleRunAutoMonthEndReports = async ({ silent = false } = {}) => {
+    const actor = leadUser || hrUser;
+    if (!canManageMonthlyReports(actor)) return;
+
+    const dueMonths = getPendingMonthEndAutoMonths();
+    if (dueMonths.length === 0) return;
+
+    const eligible = (employees || []).filter(
+      e => e && e.role !== 'hr' && e.role !== 'announcement' && !isEmployeeDeactivated(e)
+    );
+    const currentReports = await loadMonthlyReports();
+    const updatedList = [...currentReports];
+    let createdCount = 0;
+
+    for (const mStr of dueMonths) {
+      for (const emp of eligible) {
+        const exists = updatedList.some(r => r.employee_id === emp.id && r.month === mStr);
+        if (exists) continue;
+        const saved = await handleGenerateMonthlyReport(emp, mStr, {
+          mode: 'auto',
+          reportsOverride: updatedList
+        });
+        if (saved) {
+          updatedList.unshift(saved);
+          createdCount += 1;
+        }
+      }
+    }
+
+    if (!silent) {
+      alert(
+        createdCount > 0
+          ? `Auto-generated ${createdCount} draft month-end report(s) for ${dueMonths.join(', ')}.`
+          : `All completed month-end draft reports (${dueMonths.join(', ')}) already exist.`
+      );
+    }
+  };
+
+  const handleSaveMonthlyReportFeedback = async (report, feedbackFields) => {
+    const actor = leadUser || hrUser;
+    if (!canFinalizeMonthlyReport(actor, report, performanceTasks)) {
+      throw new Error('Unauthorized or report already finalized.');
+    }
+    const now = new Date().toISOString();
+    const updated = {
+      ...report,
+      feedback: {
+        ...(report.feedback || {}),
+        ...feedbackFields,
+        updated_by: actor?.name || 'Lead / HR Admin',
+        updated_at: now
+      }
+    };
+    const saved = await upsertMonthlyReportDoc(updated);
+    setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
+    setSelectedMonthlyReport(prev => (prev?.report_id === saved.report_id ? saved : prev));
+  };
+
+  const handleRecalculateMonthlyDraft = async (report, feedbackFields) => {
+    const actor = leadUser || hrUser;
+    if (!canFinalizeMonthlyReport(actor, report, performanceTasks)) {
+      throw new Error('Unauthorized or report already finalized.');
+    }
+    const emp = employees.find(e => e.id === report.employee_id) || {
+      id: report.employee_id,
+      full_name: report.employee_name,
+      position: report.employee_position
+    };
+    const prevMonthStr = getPreviousMonthStr(report.month);
+    const prevReport =
+      monthlyReports.find(r => r.employee_id === emp.id && r.month === prevMonthStr) ||
+      computeMonthlyEmployeeReport({ employee: emp, monthStr: prevMonthStr, tasks: performanceTasks });
+
+    const recomputed = computeMonthlyEmployeeReport({
+      employee: emp,
+      monthStr: report.month,
+      tasks: performanceTasks,
+      previousReport: prevReport,
+      generatedBy: actor?.name || report.generated_by,
+      generationMode: report.generation_mode || 'manual',
+      existingReport: {
+        ...report,
+        feedback: {
+          ...(report.feedback || {}),
+          ...feedbackFields,
+          updated_by: actor?.name || 'Lead / HR Admin',
+          updated_at: new Date().toISOString()
+        }
+      }
+    });
+
+    const saved = await upsertMonthlyReportDoc(recomputed);
+    setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
+    setSelectedMonthlyReport(saved);
+  };
+
+  const handleFinalizeMonthlyReport = async (report, feedbackFields = null) => {
+    const actor = leadUser || hrUser;
+    if (!canFinalizeMonthlyReport(actor, report, performanceTasks)) {
+      throw new Error('Unauthorized or report already finalized.');
+    }
+
+    const now = new Date().toISOString();
+    const emp = employees.find(e => e.id === report.employee_id) || {
+      id: report.employee_id,
+      full_name: report.employee_name,
+      position: report.employee_position
+    };
+    const prevMonthStr = getPreviousMonthStr(report.month);
+    const prevReport =
+      monthlyReports.find(r => r.employee_id === emp.id && r.month === prevMonthStr) ||
+      computeMonthlyEmployeeReport({ employee: emp, monthStr: prevMonthStr, tasks: performanceTasks });
+
+    const mergedExisting = {
+      ...report,
+      feedback: {
+        ...(report.feedback || {}),
+        ...(feedbackFields || {}),
+        updated_by: actor?.name || 'Lead / HR Admin',
+        updated_at: now
+      }
+    };
+
+    const refreshedSnapshot = computeMonthlyEmployeeReport({
+      employee: emp,
+      monthStr: report.month,
+      tasks: performanceTasks,
+      previousReport: prevReport,
+      generatedBy: report.generated_by || actor?.name,
+      generationMode: report.generation_mode || 'manual',
+      existingReport: mergedExisting
+    });
+
+    const finalized = {
+      ...refreshedSnapshot,
+      status: 'finalized',
+      snapshot_locked: true,
+      finalized_at: now,
+      finalized_by: actor?.name || 'Lead / HR Admin'
+    };
+
+    const saved = await upsertMonthlyReportDoc(finalized);
+    setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
+    setSelectedMonthlyReport(prev => (prev?.report_id === saved.report_id ? saved : prev));
+
+    // Notify employee that their Monthly Performance Report Card has been finalized
+    try {
+      await supabase.from('notifications').insert({
+        employee_id: saved.employee_id,
+        title: `📊 Monthly Performance Report Published — ${saved.month_label}`,
+        message: `Your Monthly Performance Report Card for ${saved.month_label} has been finalized by ${saved.finalized_by}. Open My Tasks & Deliverables to view or download PDF.`,
+        is_announcement: false,
+        created_at: now
+      });
+    } catch (ne) {
+      console.error('Failed to notify employee of finalized monthly report:', ne);
+    }
+  };
+
+  const handleAcknowledgeMonthlyReport = async (report, comment = '') => {
+    if (!canAcknowledgeMonthlyReport(activeEmployee, report)) {
+      throw new Error('Unauthorized: Only the report owner can acknowledge a finalized report.');
+    }
+    const now = new Date().toISOString();
+    const updated = {
+      ...report,
+      employee_acknowledgement: {
+        acknowledged: true,
+        acknowledged_at: now,
+        acknowledged_by: activeEmployee.full_name,
+        employee_comment: comment
+      }
+    };
+    const saved = await upsertMonthlyReportDoc(updated);
+    setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
+    setSelectedMonthlyReport(saved);
+  };
+
+  const handleOpenMonthlyReportModal = (report, autoPrint = false) => {
+    setSelectedMonthlyReport(report);
+    setMonthlyReportAutoPrint(Boolean(autoPrint));
+    setIsMonthlyReportModalOpen(true);
+  };
+
   // ---------- Phase 2: Compliance Calendar & Statutory Deadlines Handlers ----------
   const loadComplianceData = async () => {
     try {
@@ -5709,7 +6108,7 @@ const loadReimbursements = async (empId) => {
             </div>
 
             {/* Quick lead badges */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem', marginBottom: '1.5rem', padding: '0.6rem', backgroundColor: 'rgba(0,0,0,0.25)', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.06)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '0.4rem', marginBottom: '1.5rem', padding: '0.6rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
               {[
                 { name: 'Amar', role: 'Tech & Ops', user: 'amar' },
                 { name: 'Ruchi', role: 'Ops & Business', user: 'ruchi' },
@@ -5721,7 +6120,7 @@ const loadReimbursements = async (empId) => {
                   type="button"
                   onClick={() => setPerfEmail(lead.user)}
                   style={{
-                    background: perfEmail === lead.user ? 'rgba(200,146,42,0.2)' : 'transparent',
+                    background: perfEmail === lead.user ? 'rgba(200,146,42,0.14)' : 'transparent',
                     border: perfEmail === lead.user ? '1px solid rgba(200,146,42,0.5)' : '1px solid transparent',
                     borderRadius: '8px',
                     padding: '6px 4px',
@@ -5730,7 +6129,7 @@ const loadReimbursements = async (empId) => {
                     transition: 'all 0.15s ease'
                   }}
                 >
-                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: perfEmail === lead.user ? '#e0a832' : 'var(--color-text-primary)' }}>{lead.name}</div>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: perfEmail === lead.user ? '#b45309' : 'var(--color-text-primary)' }}>{lead.name}</div>
                   <div style={{ fontSize: '0.62rem', color: 'var(--color-text-muted)' }}>{lead.role}</div>
                 </button>
               ))}
@@ -5824,6 +6223,14 @@ const loadReimbursements = async (empId) => {
             setIsReviewModalOpen(true);
           }}
           onMarkUnderReview={handleMarkUnderReview}
+          monthlyReports={monthlyReports}
+          monthlyReportsLoading={monthlyReportsLoading}
+          onGenerateMonthlyReport={(emp, mStr) => handleGenerateMonthlyReport(emp, mStr, { mode: 'manual' })}
+          onGenerateAllMonthlyReports={handleGenerateAllMonthlyReports}
+          onRunAutoMonthEndReports={() => handleRunAutoMonthEndReports({ silent: false })}
+          onOpenMonthlyReportModal={(rep) => handleOpenMonthlyReportModal(rep, false)}
+          onDownloadMonthlyReportPdf={(rep) => handleOpenMonthlyReportModal(rep, true)}
+          onFinalizeMonthlyReport={handleFinalizeMonthlyReport}
           onOpenCalendarModal={(entry = null, defaultDateStr = '') => {
             setSelectedComplianceEntry(entry);
             setCalendarDefaultDate(defaultDateStr || '');
@@ -5902,6 +6309,13 @@ const loadReimbursements = async (empId) => {
                   <span style={badgeCountStyle}>{notifications.filter(n => n.is_announcement).length}</span>
                 )}
               </button>
+              <button
+                onClick={() => { setHrActiveTab('monthly-reports'); loadMonthlyReports(); loadPerformanceData(); }}
+                className={hrActiveTab === 'monthly-reports' ? 'sidebar-btn sidebar-btn-active' : 'sidebar-btn'}
+                style={hrActiveTab === 'monthly-reports' ? sidebarLinkActiveStyle : sidebarLinkStyle}
+              >
+                <BarChart2 size={18} /><span>Monthly Reports</span>
+              </button>
             </nav>
             <div style={sidebarUserStyle}>
               <div className="avatar-circle" style={{ width: '32px', height: '32px', fontSize: '0.8rem', fontWeight: 700 }}>
@@ -5933,6 +6347,7 @@ const loadReimbursements = async (empId) => {
                     : hrActiveTab === 'holidays' ? 'Company Holidays & Festivals'
                     : hrActiveTab === 'notes' ? 'Confidential HR Notes' 
                     : hrActiveTab === 'announcements' ? 'Company Announcements'
+                    : hrActiveTab === 'monthly-reports' ? 'Monthly Performance Report Cards'
                     : 'Employee Profiles'}
                 </h1>
                 <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', marginTop: '0.25rem' }}>
@@ -5948,6 +6363,7 @@ const loadReimbursements = async (empId) => {
                     : hrActiveTab === 'holidays' ? 'Configure company public holidays and festival calendar for salary calculation and master sheet.'
                     : hrActiveTab === 'notes' ? 'Internal confidential HR memos, employee notes, and policy logs.'
                     : hrActiveTab === 'announcements' ? 'Broadcast notices, events, and company-wide updates to employee portals.'
+                    : hrActiveTab === 'monthly-reports' ? 'Firm-wide monthly employee performance report cards, review analytics, and PDF snapshots.'
                     : 'Manage registrations and monitor your global human capital pipelines.'}
                 </p>
               </div>
@@ -9107,6 +9523,23 @@ const loadReimbursements = async (empId) => {
               );
             })()}
 
+            {hrActiveTab === 'monthly-reports' && (
+              <MonthlyReportsView
+                leadUser={hrUser}
+                performanceTasks={performanceTasks}
+                employees={employees}
+                monthlyReports={monthlyReports}
+                monthlyReportsLoading={monthlyReportsLoading}
+                onGenerateMonthlyReport={(emp, mStr) => handleGenerateMonthlyReport(emp, mStr, { mode: 'manual' })}
+                onGenerateAllMonthlyReports={handleGenerateAllMonthlyReports}
+                onRunAutoMonthEndReports={() => handleRunAutoMonthEndReports({ silent: false })}
+                onOpenReportModal={(rep) => handleOpenMonthlyReportModal(rep, false)}
+                onDownloadReportPdf={(rep) => handleOpenMonthlyReportModal(rep, true)}
+                onFinalizeReport={handleFinalizeMonthlyReport}
+                onRefreshReports={() => { loadMonthlyReports(); loadPerformanceData(); }}
+              />
+            )}
+
           </div>
         </div>
       )}
@@ -11280,13 +11713,17 @@ const loadReimbursements = async (empId) => {
               const overdueComplianceCount = myComplianceTasks.filter(x => x.eff.isOverdue).length;
               const dueSoonComplianceCount = myComplianceTasks.filter(x => !x.eff.isOverdue && x.eff.isDueWithin15).length;
 
+              const myFinalizedReports = (monthlyReports || [])
+                .filter(r => r.employee_id === activeEmployee.id && r.status === 'finalized')
+                .sort((a, b) => (b.month || '').localeCompare(a.month || ''));
+
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-                  {/* Performance Welcome Banner */}
+                  {/* Performance Welcome Banner (Light Mode) */}
                   <div className="glass-card" style={{
                     padding: '1.5rem',
-                    background: 'linear-gradient(135deg, rgba(200,146,42,0.12) 0%, rgba(10,22,40,0.4) 100%)',
-                    border: '1px solid rgba(200,146,42,0.3)',
+                    background: 'linear-gradient(135deg, #fffbeb 0%, #ffffff 100%)',
+                    border: '1px solid rgba(200,146,42,0.35)',
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
@@ -11295,24 +11732,27 @@ const loadReimbursements = async (empId) => {
                   }}>
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '4px' }}>
-                        <span style={{ fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', color: 'var(--color-orange)', letterSpacing: '0.8px' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 800, textTransform: 'uppercase', color: '#b45309', letterSpacing: '0.8px' }}>
                           Task Management System
                         </span>
-                        <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.1)', color: '#fff' }}>
+                        <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }}>
                           Official TOSBS Tasks
                         </span>
                       </div>
-                      <h2 style={{ fontSize: '1.4rem', fontWeight: 800, margin: '0 0 4px', color: '#fff' }}>
+                      <h2 style={{ fontSize: '1.4rem', fontWeight: 800, margin: '0 0 4px', color: '#0f172a' }}>
                         My Tasks & Deliverables
                       </h2>
-                      <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>
-                        Execute assigned responsibilities, hand over deliverables, and inspect your evaluated scorecards.
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569' }}>
+                        Execute assigned responsibilities, hand over deliverables, and inspect your evaluated scorecards & monthly reports.
                       </p>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                       <button
-                        onClick={() => loadEmployeePerformanceData(activeEmployee.id)}
+                        onClick={() => {
+                          loadEmployeePerformanceData(activeEmployee.id);
+                          loadMonthlyReports(activeEmployee.id);
+                        }}
                         className="btn btn-secondary"
                         style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px' }}
                       >
@@ -11322,89 +11762,182 @@ const loadReimbursements = async (empId) => {
                   </div>
 
                   {/* KPI Overview Cards */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '1rem' }}>
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Total Tasks</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800 }}>{totalAssigned}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Total Tasks</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#0f172a' }}>{totalAssigned}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>In Progress</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#f59e0b' }}>{inProgress}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>In Progress</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#d97706' }}>{inProgress}</h3>
                     </div>
 
                     <div className="glass-card" style={{
                       padding: '1.25rem',
-                      border: blockedClientDocs > 0 ? '1px solid rgba(245,158,11,0.5)' : undefined,
-                      backgroundColor: blockedClientDocs > 0 ? 'rgba(245,158,11,0.08)' : undefined
+                      border: blockedClientDocs > 0 ? '1px solid #f59e0b' : undefined,
+                      backgroundColor: blockedClientDocs > 0 ? '#fffbeb' : undefined
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <p style={{ margin: 0, fontSize: '0.75rem', color: blockedClientDocs > 0 ? '#fde68a' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: blockedClientDocs > 0 ? 700 : 500 }}>Client Delayed</p>
-                        {blockedClientDocs > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />}
+                        <p style={{ margin: 0, fontSize: '0.75rem', color: blockedClientDocs > 0 ? '#b45309' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Client Delayed</p>
+                        {blockedClientDocs > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#d97706' }} />}
                       </div>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#f59e0b' }}>{blockedClientDocs}</h3>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#d97706' }}>{blockedClientDocs}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Awaiting Review</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#a78bfa' }}>{awaitingReviewCount}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Awaiting Review</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#7c3aed' }}>{awaitingReviewCount}</h3>
                     </div>
 
                     <div className="glass-card" style={{
                       padding: '1.25rem',
-                      border: reworkCount > 0 ? '1px solid rgba(249,115,22,0.55)' : undefined,
-                      backgroundColor: reworkCount > 0 ? 'rgba(249,115,22,0.08)' : undefined
+                      border: reworkCount > 0 ? '1px solid #fb923c' : undefined,
+                      backgroundColor: reworkCount > 0 ? '#fff7ed' : undefined
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <p style={{ margin: 0, fontSize: '0.75rem', color: reworkCount > 0 ? '#fdba74' : 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: reworkCount > 0 ? 700 : 500 }}>Rework Required</p>
-                        {reworkCount > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#f97316' }} />}
+                        <p style={{ margin: 0, fontSize: '0.75rem', color: reworkCount > 0 ? '#c2410c' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 700 }}>Rework Required</p>
+                        {reworkCount > 0 && <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: '#ea580c' }} />}
                       </div>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#fb923c' }}>{reworkCount}</h3>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#ea580c' }}>{reworkCount}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Scorecards Issued</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#10b981' }}>{completedWithScorecard}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Scorecards Issued</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#059669' }}>{completedWithScorecard}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Average Rating</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: 'var(--color-orange)' }}>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Average Rating</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#b45309' }}>
                         {evaluatedList.length > 0 ? `${myAvgScore}%` : '—'}
                       </h3>
                     </div>
                   </div>
 
-                  {/* Employee Upcoming Compliance Deadlines Panel */}
+                  {/* Phase 4: Employee Finalized Monthly Performance Report Cards */}
+                  <div className="glass-card" style={{ padding: '1.25rem', border: '1px solid #e2e8f0' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
+                      <div>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: '#b45309', letterSpacing: '0.6px' }}>
+                          Monthly Performance Appraisal
+                        </div>
+                        <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
+                          My Monthly Report Cards ({myFinalizedReports.length})
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => loadMonthlyReports(activeEmployee.id)}
+                        className="btn btn-secondary"
+                        style={{ padding: '5px 12px', fontSize: '0.76rem' }}
+                      >
+                        Refresh Reports
+                      </button>
+                    </div>
+
+                    {myFinalizedReports.length === 0 ? (
+                      <div style={{ padding: '0.9rem 1rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px dashed #cbd5e1', fontSize: '0.82rem', color: '#64748b' }}>
+                        No finalized monthly performance report cards yet. Draft reports remain confidential to leads/HR until finalized.
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '0.75rem' }}>
+                        {myFinalizedReports.map((rep) => {
+                          const ack = rep.employee_acknowledgement;
+                          return (
+                            <div key={rep.report_id || rep.month} style={{ padding: '0.95rem 1rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                                <div>
+                                  <div style={{ fontWeight: 800, fontSize: '0.95rem', color: '#0f172a' }}>{rep.month_label || rep.month}</div>
+                                  <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                                    Finalized by {rep.finalized_by || 'Lead / HR'}
+                                  </div>
+                                </div>
+                                <span style={{
+                                  padding: '3px 9px',
+                                  borderRadius: '12px',
+                                  fontSize: '0.72rem',
+                                  fontWeight: 700,
+                                  backgroundColor: ack?.acknowledged ? '#ecfdf5' : '#eff6ff',
+                                  color: ack?.acknowledged ? '#047857' : '#1d4ed8',
+                                  border: `1px solid ${ack?.acknowledged ? '#a7f3d0' : '#bfdbfe'}`
+                                }}>
+                                  {ack?.acknowledged ? '✓ Acknowledged' : 'Finalized Report'}
+                                </span>
+                              </div>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', padding: '8px', backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.76rem' }}>
+                                <div>
+                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Grade</div>
+                                  <div style={{ fontWeight: 800, color: '#0f172a' }}>{rep.scorecard_metrics?.grade || 'Insufficient Data'}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Completed</div>
+                                  <div style={{ fontWeight: 800, color: '#059669' }}>{rep.task_metrics?.completed_during_month ?? 0}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Avg Rating</div>
+                                  <div style={{ fontWeight: 800, color: '#b45309' }}>
+                                    {rep.scorecard_metrics?.overall_percentage != null ? `${rep.scorecard_metrics.overall_percentage}%` : '—'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', marginTop: '2px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenMonthlyReportModal(rep, false)}
+                                  className="btn btn-secondary"
+                                  style={{ padding: '5px 10px', fontSize: '0.75rem' }}
+                                >
+                                  View / Acknowledge
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenMonthlyReportModal(rep, true)}
+                                  className="btn btn-primary"
+                                  style={{ padding: '5px 10px', fontSize: '0.75rem', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                                >
+                                  <Download size={13} /> PDF
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Employee Upcoming Compliance Deadlines Panel (Light Mode) */}
                   {myComplianceTasks.length > 0 && (
                     <div style={{
                       padding: '1.25rem',
-                      backgroundColor: '#0f172a',
-                      color: '#f8fafc',
+                      backgroundColor: '#f8fafc',
+                      color: '#0f172a',
                       borderRadius: '14px',
-                      border: overdueComplianceCount > 0 ? '1.5px solid rgba(239,68,68,0.5)' : '1px solid rgba(59,130,246,0.35)'
+                      border: overdueComplianceCount > 0 ? '1.5px solid #fca5a5' : '1px solid #cbd5e1'
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '0.85rem' }}>
                         <div>
-                          <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: '#60a5fa', letterSpacing: '0.6px' }}>
+                          <div style={{ fontSize: '0.72rem', fontWeight: 800, textTransform: 'uppercase', color: '#1d4ed8', letterSpacing: '0.6px' }}>
                             ⚖️ Statutory & Internal Compliance Deadlines
                           </div>
-                          <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800, color: '#fff' }}>
+                          <h3 style={{ margin: '2px 0 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>
                             Your Assigned Compliance Filings ({activeComplianceCount} active)
                           </h3>
                         </div>
                         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', fontSize: '0.75rem' }}>
                           {overdueComplianceCount > 0 && (
-                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: 'rgba(239,68,68,0.2)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.4)' }}>
+                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}>
                               🚨 {overdueComplianceCount} Overdue
                             </span>
                           )}
                           {dueSoonComplianceCount > 0 && (
-                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.4)' }}>
+                            <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 700, backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
                               ⚡ {dueSoonComplianceCount} Due Soon (≤15d)
                             </span>
                           )}
-                          <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 600, backgroundColor: 'rgba(255,255,255,0.06)', color: '#94a3b8' }}>
+                          <span style={{ padding: '4px 10px', borderRadius: '12px', fontWeight: 600, backgroundColor: '#ffffff', color: '#475569', border: '1px solid #e2e8f0' }}>
                             🔒 Statutory dates managed by Lead/HR
                           </span>
                         </div>
@@ -11418,36 +11951,36 @@ const loadReimbursements = async (empId) => {
                           return (
                             <div key={`comp-ov-${ct.id}`} style={{
                               padding: '0.85rem',
-                              backgroundColor: '#131d33',
+                              backgroundColor: '#ffffff',
                               borderRadius: '10px',
-                              border: eff.isOverdue ? '1px solid rgba(239,68,68,0.5)' : eff.isDueWithin7 ? '1px solid rgba(245,158,11,0.5)' : '1px solid rgba(255,255,255,0.08)'
+                              border: eff.isOverdue ? '1px solid #fca5a5' : eff.isDueWithin7 ? '1px solid #fcd34d' : '1px solid #e2e8f0'
                             }}>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
-                                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#93c5fd' }}>
+                                <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#1d4ed8' }}>
                                   {comp.category || ct.category}{comp.subcategory ? ` • ${comp.subcategory}` : ''}
                                 </span>
                                 {eff.isOverdue ? (
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(239,68,68,0.2)', color: '#fca5a5' }}>
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}>
                                     🚨 OVERDUE
                                   </span>
                                 ) : eff.isDueWithin7 ? (
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 800, padding: '2px 6px', borderRadius: '6px', backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a' }}>
                                     ⚡ DUE SOON
                                   </span>
                                 ) : eff.isDueWithin15 ? (
-                                  <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 6px', borderRadius: '6px', backgroundColor: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                                  <span style={{ fontSize: '0.68rem', fontWeight: 700, padding: '2px 6px', borderRadius: '6px', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' }}>
                                     🕒 ≤15 DAYS
                                   </span>
                                 ) : null}
                               </div>
-                              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#fff', marginBottom: '2px' }}>{ct.title}</div>
-                              <div style={{ fontSize: '0.76rem', color: '#fbbf24', marginBottom: '6px' }}>Client: <strong>{comp.client_name || 'Client'}</strong></div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', color: '#cbd5e1', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '6px' }}>
-                                <span>⚖️ Stat: <strong style={{ color: eff.isStatutoryOverdue ? '#f87171' : '#fbbf24' }}>{formatDisplayDate(comp.statutory_due_date)}</strong></span>
-                                <span>🎯 Int: <strong style={{ color: eff.isInternalOverdue ? '#f87171' : '#7dd3fc' }}>{formatDisplayDate(comp.internal_target_date || ct.due_date)}</strong></span>
+                              <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#0f172a', marginBottom: '2px' }}>{ct.title}</div>
+                              <div style={{ fontSize: '0.76rem', color: '#b45309', marginBottom: '6px' }}>Client: <strong>{comp.client_name || 'Client'}</strong></div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.74rem', color: '#475569', borderTop: '1px solid #f1f5f9', paddingTop: '6px' }}>
+                                <span>⚖️ Stat: <strong style={{ color: eff.isStatutoryOverdue ? '#dc2626' : '#b45309' }}>{formatDisplayDate(comp.statutory_due_date)}</strong></span>
+                                <span>🎯 Int: <strong style={{ color: eff.isInternalOverdue ? '#dc2626' : '#0369a1' }}>{formatDisplayDate(comp.internal_target_date || ct.due_date)}</strong></span>
                               </div>
                               {docs.length > 0 && (
-                                <div style={{ marginTop: '4px', fontSize: '0.72rem', color: '#94a3b8' }}>
+                                <div style={{ marginTop: '4px', fontSize: '0.72rem', color: '#64748b' }}>
                                   Checklist: {docsDone}/{docs.length} required docs received
                                 </div>
                               )}
@@ -11491,12 +12024,12 @@ const loadReimbursements = async (empId) => {
 
                         const prio = (task.priority || 'medium').toLowerCase();
                         const prioBadge = prio === 'urgent'
-                          ? { label: '🚨 Urgent', color: '#ef4444', bg: 'rgba(239,68,68,0.15)' }
+                          ? { label: '🚨 Urgent', color: '#dc2626', bg: '#fef2f2' }
                           : prio === 'high'
-                          ? { label: '⚡ High', color: '#f59e0b', bg: 'rgba(245,158,11,0.15)' }
+                          ? { label: '⚡ High', color: '#d97706', bg: '#fffbeb' }
                           : prio === 'low'
-                          ? { label: '☕ Low', color: '#94a3b8', bg: 'rgba(148,163,184,0.15)' }
-                          : { label: '🔹 Medium', color: '#3b82f6', bg: 'rgba(59,130,246,0.15)' };
+                          ? { label: '☕ Low', color: '#475569', bg: '#f1f5f9' }
+                          : { label: '🔹 Medium', color: '#2563eb', bg: '#eff6ff' };
 
                         const isOverdue = task.due_date && new Date(task.due_date) < new Date() && !isCompleted && !isBlocked;
 
@@ -11507,13 +12040,13 @@ const loadReimbursements = async (empId) => {
                             style={{
                               padding: '1.35rem',
                               border: isBlocked
-                                ? '1.5px solid rgba(245,158,11,0.45)'
+                                ? '1.5px solid #fcd34d'
                                 : isRework
-                                ? '1.5px solid rgba(249,115,22,0.55)'
+                                ? '1.5px solid #fdba74'
                                 : isCompleted
-                                ? '1px solid rgba(16,185,129,0.35)'
+                                ? '1px solid #86efac'
                                 : isAwaitingReview
-                                ? '1.5px solid rgba(139,92,246,0.45)'
+                                ? '1.5px solid #c4b5fd'
                                 : '1px solid var(--border-color)',
                               display: 'flex',
                               flexDirection: 'column',
@@ -11540,8 +12073,8 @@ const loadReimbursements = async (empId) => {
                                     borderRadius: '6px',
                                     fontSize: '0.72rem',
                                     fontWeight: 600,
-                                    backgroundColor: 'rgba(255,255,255,0.06)',
-                                    color: 'var(--color-text-secondary)'
+                                    backgroundColor: '#f1f5f9',
+                                    color: '#475569'
                                   }}>
                                     {task.category || 'General'}
                                   </span>
@@ -11552,9 +12085,9 @@ const loadReimbursements = async (empId) => {
                                       borderRadius: '6px',
                                       fontSize: '0.72rem',
                                       fontWeight: 700,
-                                      backgroundColor: 'rgba(59,130,246,0.16)',
-                                      color: '#2563eb',
-                                      border: '1px solid rgba(59,130,246,0.35)'
+                                      backgroundColor: '#eff6ff',
+                                      color: '#1d4ed8',
+                                      border: '1px solid #bfdbfe'
                                     }}>
                                       ⚖️ Compliance{task.compliance?.client_name ? ` • ${task.compliance.client_name}` : ''}
                                     </span>
@@ -11566,35 +12099,35 @@ const loadReimbursements = async (empId) => {
                                     fontSize: '0.72rem',
                                     fontWeight: 700,
                                     backgroundColor: isBlocked
-                                      ? 'rgba(245,158,11,0.2)'
+                                      ? '#fffbeb'
                                       : isCompleted
-                                      ? 'rgba(16,185,129,0.15)'
+                                      ? '#ecfdf5'
                                       : isRework
-                                      ? 'rgba(249,115,22,0.2)'
+                                      ? '#fff7ed'
                                       : isUnderReview
-                                      ? 'rgba(14,165,233,0.2)'
+                                      ? '#e0f2fe'
                                       : isResubmitted
-                                      ? 'rgba(168,85,247,0.22)'
+                                      ? '#f5f3ff'
                                       : isSubmitted
-                                      ? 'rgba(139,92,246,0.18)'
+                                      ? '#f5f3ff'
                                       : isInProgress
-                                      ? 'rgba(245,158,11,0.15)'
-                                      : 'rgba(56,189,248,0.15)',
+                                      ? '#fef3c7'
+                                      : '#eff6ff',
                                     color: isBlocked
-                                      ? '#f59e0b'
+                                      ? '#b45309'
                                       : isCompleted
-                                      ? '#10b981'
+                                      ? '#059669'
                                       : isRework
-                                      ? '#fb923c'
+                                      ? '#c2410c'
                                       : isUnderReview
-                                      ? '#38bdf8'
+                                      ? '#0369a1'
                                       : isResubmitted
-                                      ? '#d8b4fe'
+                                      ? '#6d28d9'
                                       : isSubmitted
-                                      ? '#a78bfa'
+                                      ? '#6d28d9'
                                       : isInProgress
-                                      ? '#f59e0b'
-                                      : '#38bdf8'
+                                      ? '#b45309'
+                                      : '#1d4ed8'
                                   }}>
                                     {isBlocked ? '⏳ Blocked (Client Docs)'
                                       : isCompleted ? '✓ Approved / Completed'
@@ -11612,9 +12145,9 @@ const loadReimbursements = async (empId) => {
                                       borderRadius: '6px',
                                       fontSize: '0.72rem',
                                       fontWeight: 700,
-                                      backgroundColor: 'rgba(249,115,22,0.15)',
-                                      color: '#fdba74',
-                                      border: '1px solid rgba(249,115,22,0.3)'
+                                      backgroundColor: '#fff7ed',
+                                      color: '#c2410c',
+                                      border: '1px solid #fed7aa'
                                     }}>
                                       🔄 Revisions: {rev.revision_count}
                                     </span>
@@ -11626,8 +12159,9 @@ const loadReimbursements = async (empId) => {
                                       borderRadius: '6px',
                                       fontSize: '0.72rem',
                                       fontWeight: 700,
-                                      backgroundColor: 'rgba(245,158,11,0.15)',
-                                      color: '#fde68a'
+                                      backgroundColor: '#fffbeb',
+                                      color: '#b45309',
+                                      border: '1px solid #fde68a'
                                     }}>
                                       ⏳ SLA Paused (Client Delay)
                                     </span>
@@ -11637,20 +12171,20 @@ const loadReimbursements = async (empId) => {
                                       borderRadius: '6px',
                                       fontSize: '0.72rem',
                                       fontWeight: 700,
-                                      backgroundColor: 'rgba(239,68,68,0.2)',
-                                      color: '#ef4444'
+                                      backgroundColor: '#fef2f2',
+                                      color: '#dc2626'
                                     }}>
                                       ⚠️ Overdue
                                     </span>
                                   ) : null}
                                 </div>
 
-                                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 6px', color: '#fff' }}>
+                                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 6px', color: '#0f172a' }}>
                                   {task.title}
                                 </h3>
 
                                 {task.description && (
-                                  <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
+                                  <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569', lineHeight: 1.55 }}>
                                     {task.description}
                                   </p>
                                 )}
@@ -11658,27 +12192,27 @@ const loadReimbursements = async (empId) => {
 
                               <div style={{
                                 padding: '8px 12px',
-                                backgroundColor: 'rgba(255,255,255,0.02)',
+                                backgroundColor: '#f8fafc',
                                 borderRadius: '8px',
-                                border: '1px solid rgba(255,255,255,0.06)',
+                                border: '1px solid #e2e8f0',
                                 minWidth: '180px',
                                 fontSize: '0.78rem'
                               }}>
-                                <div style={{ color: 'var(--color-text-secondary)', marginBottom: '3px' }}>
-                                  Assigned By: <strong style={{ color: '#fff' }}>{task.assigned_by || 'Task Lead'}</strong>
+                                <div style={{ color: '#64748b', marginBottom: '3px' }}>
+                                  Assigned By: <strong style={{ color: '#0f172a' }}>{task.assigned_by || 'Task Lead'}</strong>
                                 </div>
-                                <div style={{ color: 'var(--color-text-secondary)', marginBottom: '3px' }}>
-                                  Due Date: <strong style={{ color: isOverdue ? '#ef4444' : '#fff' }}>{task.due_date}</strong>
+                                <div style={{ color: '#64748b', marginBottom: '3px' }}>
+                                  Due Date: <strong style={{ color: isOverdue ? '#dc2626' : '#0f172a' }}>{task.due_date}</strong>
                                 </div>
                                 {task.estimated_hours && (
-                                  <div style={{ color: 'var(--color-text-secondary)' }}>
-                                    Est. Hours: <strong style={{ color: '#fff' }}>{task.estimated_hours}h</strong>
+                                  <div style={{ color: '#64748b' }}>
+                                    Est. Hours: <strong style={{ color: '#0f172a' }}>{task.estimated_hours}h</strong>
                                   </div>
                                 )}
                               </div>
                             </div>
 
-                            {/* Compliance Deadlines & Required Documents Checklist (Read-Only Statutory Dates) */}
+                            {/* Compliance Deadlines & Required Documents Checklist (Read-Only Statutory Dates, Light Mode) */}
                             {(task.is_compliance || task.compliance) && (() => {
                               const comp = task.compliance || {};
                               const cEff = getEffectiveDeadlineStatus(task, todayISTStr);
@@ -11686,39 +12220,39 @@ const loadReimbursements = async (empId) => {
                               return (
                                 <div style={{
                                   padding: '12px 14px',
-                                  backgroundColor: '#0f172a',
-                                  color: '#f8fafc',
+                                  backgroundColor: '#f8fafc',
+                                  color: '#0f172a',
                                   borderRadius: '10px',
-                                  border: cEff.isOverdue ? '1px solid rgba(239,68,68,0.45)' : '1px solid rgba(59,130,246,0.3)',
+                                  border: cEff.isOverdue ? '1px solid #fca5a5' : '1px solid #bfdbfe',
                                   fontSize: '0.82rem'
                                 }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
                                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                                      <span style={{ fontWeight: 800, color: '#60a5fa', fontSize: '0.74rem', textTransform: 'uppercase' }}>
+                                      <span style={{ fontWeight: 800, color: '#1d4ed8', fontSize: '0.74rem', textTransform: 'uppercase' }}>
                                         ⚖️ Compliance Details
                                       </span>
-                                      <span style={{ color: '#fbbf24', fontWeight: 700 }}>Client: {comp.client_name || 'Client'}</span>
-                                      {comp.subcategory && <span style={{ color: '#cbd5e1' }}>• {comp.subcategory}</span>}
+                                      <span style={{ color: '#b45309', fontWeight: 700 }}>Client: {comp.client_name || 'Client'}</span>
+                                      {comp.subcategory && <span style={{ color: '#475569' }}>• {comp.subcategory}</span>}
                                       {comp.financial_year && (
-                                        <span style={{ color: '#94a3b8' }}>
+                                        <span style={{ color: '#64748b' }}>
                                           ({comp.financial_year}{comp.assessment_year && comp.assessment_year !== 'N/A' ? ` / ${comp.assessment_year}` : ''})
                                         </span>
                                       )}
                                     </div>
-                                    <span style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                    <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
                                       🔒 Statutory deadline locked (Lead/HR managed)
                                     </span>
                                   </div>
 
                                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.65rem', marginBottom: reqDocs.length > 0 ? '8px' : 0 }}>
-                                    <div style={{ padding: '8px 10px', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(245,158,11,0.25)' }}>
-                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#fbbf24', textTransform: 'uppercase' }}>
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #fde68a' }}>
+                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#b45309', textTransform: 'uppercase' }}>
                                         ⚖️ Statutory Deadline
                                       </div>
-                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isStatutoryOverdue ? '#f87171' : '#fff', marginTop: '2px' }}>
+                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isStatutoryOverdue ? '#dc2626' : '#0f172a', marginTop: '2px' }}>
                                         {formatDisplayDate(comp.statutory_due_date)}
                                       </div>
-                                      <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                      <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                                         {cEff.daysToStatutory === null
                                           ? 'Not specified'
                                           : cEff.daysToStatutory < 0
@@ -11729,14 +12263,14 @@ const loadReimbursements = async (empId) => {
                                       </div>
                                     </div>
 
-                                    <div style={{ padding: '8px 10px', backgroundColor: '#131d33', borderRadius: '8px', border: '1px solid rgba(56,189,248,0.25)' }}>
-                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#7dd3fc', textTransform: 'uppercase' }}>
+                                    <div style={{ padding: '8px 10px', backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #bae6fd' }}>
+                                      <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase' }}>
                                         🎯 Internal Target Date
                                       </div>
-                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isInternalOverdue ? '#f87171' : '#fff', marginTop: '2px' }}>
+                                      <div style={{ fontSize: '0.92rem', fontWeight: 800, color: cEff.isInternalOverdue ? '#dc2626' : '#0f172a', marginTop: '2px' }}>
                                         {formatDisplayDate(comp.internal_target_date || task.due_date)}
                                       </div>
-                                      <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>
+                                      <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
                                         {isBlocked
                                           ? 'SLA Paused (Waiting Client Docs)'
                                           : cEff.daysToInternal === null
@@ -11751,8 +12285,8 @@ const loadReimbursements = async (empId) => {
                                   </div>
 
                                   {reqDocs.length > 0 && (
-                                    <div style={{ paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#cbd5e1', textTransform: 'uppercase', marginBottom: '6px' }}>
+                                    <div style={{ paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
+                                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', marginBottom: '6px' }}>
                                         Required Client Documents Checklist ({reqDocs.filter(d => d.received).length}/{reqDocs.length})
                                       </div>
                                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -11768,9 +12302,9 @@ const loadReimbursements = async (empId) => {
                                               fontSize: '0.74rem',
                                               fontWeight: 600,
                                               cursor: isCompleted ? 'default' : 'pointer',
-                                              backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(255,255,255,0.07)',
-                                              color: doc.received ? '#34d399' : '#e2e8f0',
-                                              border: `1px solid ${doc.received ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.16)'}`
+                                              backgroundColor: doc.received ? '#ecfdf5' : '#ffffff',
+                                              color: doc.received ? '#059669' : '#334155',
+                                              border: `1px solid ${doc.received ? '#a7f3d0' : '#cbd5e1'}`
                                             }}
                                           >
                                             {doc.received ? '✓ ' : '☐ '}{doc.name}
@@ -11783,22 +12317,22 @@ const loadReimbursements = async (empId) => {
                               );
                             })()}
 
-                            {/* Client Document Delay Active Banner */}
+                            {/* Client Document Delay Active Banner (Light Mode) */}
                             {(isBlocked || task.client_delay?.is_delayed) && (
                               <div style={{
                                 padding: '12px 14px',
-                                backgroundColor: 'rgba(245,158,11,0.08)',
+                                backgroundColor: '#fffbeb',
                                 borderRadius: '8px',
-                                border: '1px solid rgba(245,158,11,0.35)',
+                                border: '1px solid #fde68a',
                                 fontSize: '0.82rem'
                               }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                    <span style={{ fontWeight: 800, color: '#f59e0b', textTransform: 'uppercase', fontSize: '0.74rem' }}>
+                                    <span style={{ fontWeight: 800, color: '#b45309', textTransform: 'uppercase', fontSize: '0.74rem' }}>
                                       ⏳ Client Document Delay Active
                                     </span>
                                     {task.client_delay?.current_delay?.reported_at && (
-                                      <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: 'rgba(245,158,11,0.2)', color: '#fbbf24' }}>
+                                      <span style={{ padding: '2px 8px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 700, backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a' }}>
                                         Paused since {new Date(task.client_delay.current_delay.reported_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
                                       </span>
                                     )}
@@ -11810,21 +12344,21 @@ const loadReimbursements = async (empId) => {
                                       setIsClientDelayModalOpen(true);
                                     }}
                                     className="btn btn-secondary"
-                                    style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#fde68a', display: 'flex', alignItems: 'center', gap: '4px' }}
+                                    style={{ padding: '4px 10px', fontSize: '0.76rem', borderColor: '#f59e0b', color: '#92400e', backgroundColor: '#ffffff', display: 'flex', alignItems: 'center', gap: '4px' }}
                                   >
                                     📋 Manage Delay / Mark Docs Received
                                   </button>
                                 </div>
 
                                 {task.client_delay?.current_delay?.description && (
-                                  <p style={{ margin: '0 0 6px', color: '#fef3c7', fontSize: '0.82rem', lineHeight: 1.5 }}>
+                                  <p style={{ margin: '0 0 6px', color: '#78350f', fontSize: '0.82rem', lineHeight: 1.5 }}>
                                     <strong>Pending:</strong> {task.client_delay.current_delay.description}
                                   </p>
                                 )}
 
                                 {task.client_delay?.current_delay?.missing_docs?.length > 0 && (
-                                  <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(245,158,11,0.2)' }}>
-                                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fde68a', textTransform: 'uppercase' }}>Missing Documents:</span>
+                                  <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #fde68a' }}>
+                                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#92400e', textTransform: 'uppercase' }}>Missing Documents:</span>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
                                       {task.client_delay.current_delay.missing_docs.map((doc, idx) => (
                                         <span key={idx} style={{
@@ -11832,9 +12366,9 @@ const loadReimbursements = async (empId) => {
                                           borderRadius: '4px',
                                           fontSize: '0.72rem',
                                           fontWeight: 600,
-                                          backgroundColor: doc.received ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)',
-                                          color: doc.received ? '#10b981' : '#fca5a5',
-                                          border: `1px solid ${doc.received ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'}`
+                                          backgroundColor: doc.received ? '#ecfdf5' : '#fef2f2',
+                                          color: doc.received ? '#059669' : '#dc2626',
+                                          border: `1px solid ${doc.received ? '#a7f3d0' : '#fecaca'}`
                                         }}>
                                           {doc.received ? '✓ ' : '✗ '}{doc.name}
                                         </span>
@@ -11844,14 +12378,14 @@ const loadReimbursements = async (empId) => {
                                 )}
 
                                 {task.client_delay?.current_delay?.follow_ups?.length > 0 && (
-                                  <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#fde68a' }}>
+                                  <div style={{ marginTop: '8px', fontSize: '0.75rem', color: '#92400e' }}>
                                     <strong>Latest Follow-up:</strong> ({task.client_delay.current_delay.follow_ups.slice(-1)[0].method} on {task.client_delay.current_delay.follow_ups.slice(-1)[0].date}): {task.client_delay.current_delay.follow_ups.slice(-1)[0].remarks}
                                   </div>
                                 )}
                               </div>
                             )}
 
-                            {/* Rework Required / Latest Lead Feedback Banner */}
+                            {/* Rework Required / Latest Lead Feedback Banner (Light Mode) */}
                             {(isRework || latestDecision) && (() => {
                               const reviewObj = isRework && rev.active_rework
                                 ? {
@@ -11874,42 +12408,42 @@ const loadReimbursements = async (empId) => {
                               return (
                                 <div style={{
                                   padding: '12px 14px',
-                                  backgroundColor: isReworkBanner ? 'rgba(249,115,22,0.1)' : 'rgba(16,185,129,0.08)',
+                                  backgroundColor: isReworkBanner ? '#fff7ed' : '#ecfdf5',
                                   borderRadius: '10px',
-                                  border: isReworkBanner ? '1.5px solid rgba(249,115,22,0.5)' : '1px solid rgba(16,185,129,0.3)',
+                                  border: isReworkBanner ? '1.5px solid #fdba74' : '1px solid #a7f3d0',
                                   fontSize: '0.82rem'
                                 }}>
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '6px' }}>
-                                    <span style={{ fontWeight: 800, color: isReworkBanner ? '#fb923c' : '#34d399', textTransform: 'uppercase', fontSize: '0.74rem' }}>
+                                    <span style={{ fontWeight: 800, color: isReworkBanner ? '#c2410c' : '#047857', textTransform: 'uppercase', fontSize: '0.74rem' }}>
                                       {isReworkBanner ? '↩️ Rework Requested by Lead' : '✅ Latest Lead Review Approval'}
                                       {reviewObj.reviewer_name ? ` • ${reviewObj.reviewer_name}` : ''}
                                     </span>
-                                    <span style={{ fontSize: '0.72rem', color: 'var(--color-text-muted)' }}>
+                                    <span style={{ fontSize: '0.72rem', color: '#64748b' }}>
                                       {reviewObj.reviewed_at ? new Date(reviewObj.reviewed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                                     </span>
                                   </div>
                                   {reviewObj.comments && (
-                                    <p style={{ margin: '0 0 6px', color: '#f8fafc', lineHeight: 1.5 }}>
+                                    <p style={{ margin: '0 0 6px', color: '#0f172a', lineHeight: 1.5 }}>
                                       <strong>Review Feedback:</strong> {reviewObj.comments}
                                     </p>
                                   )}
                                   {reviewObj.instructions && (
-                                    <p style={{ margin: '0 0 6px', color: '#fed7aa', lineHeight: 1.5 }}>
+                                    <p style={{ margin: '0 0 6px', color: '#9a3412', lineHeight: 1.5 }}>
                                       <strong>Correction Instructions:</strong> {reviewObj.instructions}
                                     </p>
                                   )}
                                   {Array.isArray(reviewObj.correction_checklist) && reviewObj.correction_checklist.length > 0 && (
-                                    <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(249,115,22,0.25)' }}>
-                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fdba74', textTransform: 'uppercase' }}>Correction Checklist:</span>
+                                    <div style={{ marginTop: '6px', paddingTop: '6px', borderTop: '1px solid #fed7aa' }}>
+                                      <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#c2410c', textTransform: 'uppercase' }}>Correction Checklist:</span>
                                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
                                         {reviewObj.correction_checklist.map((chk, idx) => (
                                           <span key={chk.id || idx} style={{
                                             padding: '2px 8px',
                                             borderRadius: '4px',
                                             fontSize: '0.72rem',
-                                            backgroundColor: chk.done ? 'rgba(16,185,129,0.2)' : 'rgba(249,115,22,0.2)',
-                                            color: chk.done ? '#34d399' : '#fdba74',
-                                            border: `1px solid ${chk.done ? 'rgba(16,185,129,0.4)' : 'rgba(249,115,22,0.4)'}`
+                                            backgroundColor: chk.done ? '#ecfdf5' : '#ffffff',
+                                            color: chk.done ? '#047857' : '#c2410c',
+                                            border: `1px solid ${chk.done ? '#a7f3d0' : '#fdba74'}`
                                           }}>
                                             {chk.done ? '✓ ' : '☐ '}{chk.text}
                                           </span>
@@ -11925,20 +12459,20 @@ const loadReimbursements = async (empId) => {
                             {task.submission_notes && (
                               <div style={{
                                 padding: '10px 14px',
-                                backgroundColor: 'rgba(139,92,246,0.08)',
+                                backgroundColor: '#f5f3ff',
                                 borderRadius: '8px',
-                                border: '1px solid rgba(139,92,246,0.25)',
+                                border: '1px solid #ddd6fe',
                                 fontSize: '0.82rem'
                               }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                                  <span style={{ fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', fontSize: '0.72rem' }}>
+                                  <span style={{ fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase', fontSize: '0.72rem' }}>
                                     Your Submission Handover Notes
                                   </span>
-                                  <span style={{ color: 'var(--color-text-muted)', fontSize: '0.72rem' }}>
+                                  <span style={{ color: '#64748b', fontSize: '0.72rem' }}>
                                     {task.submitted_at ? new Date(task.submitted_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
                                   </span>
                                 </div>
-                                <p style={{ margin: 0, color: '#e2e8f0', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+                                <p style={{ margin: 0, color: '#1e293b', lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
                                   "{task.submission_notes}"
                                 </p>
                                 {task.deliverable_url && (
@@ -11947,7 +12481,7 @@ const loadReimbursements = async (empId) => {
                                       href={task.deliverable_url.startsWith('http') ? task.deliverable_url : `https://${task.deliverable_url}`}
                                       target="_blank"
                                       rel="noreferrer"
-                                      style={{ color: 'var(--color-orange)', fontSize: '0.78rem', textDecoration: 'underline' }}
+                                      style={{ color: '#b45309', fontSize: '0.78rem', textDecoration: 'underline', fontWeight: 600 }}
                                     >
                                       🔗 Deliverable Link: {task.deliverable_url} ↗
                                     </a>
@@ -11960,9 +12494,9 @@ const loadReimbursements = async (empId) => {
                             {task.scorecard && (
                               <div style={{
                                 padding: '12px 16px',
-                                backgroundColor: 'rgba(16,185,129,0.08)',
+                                backgroundColor: '#ecfdf5',
                                 borderRadius: '10px',
-                                border: '1.5px solid rgba(16,185,129,0.3)',
+                                border: '1.5px solid #a7f3d0',
                                 display: 'flex',
                                 justifyContent: 'space-between',
                                 alignItems: 'center',
@@ -11971,15 +12505,15 @@ const loadReimbursements = async (empId) => {
                               }}>
                                 <div>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
-                                    <span style={{ fontWeight: 800, color: '#10b981', fontSize: '0.95rem' }}>
+                                    <span style={{ fontWeight: 800, color: '#047857', fontSize: '0.95rem' }}>
                                       {task.scorecard.grade || 'Grade A+'} — {task.scorecard.gradeLabel || 'Evaluated'}
                                     </span>
-                                    <span style={{ color: 'var(--color-text-secondary)' }}>•</span>
-                                    <span style={{ fontWeight: 800, color: '#fff', fontSize: '0.9rem' }}>
+                                    <span style={{ color: '#64748b' }}>•</span>
+                                    <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.9rem' }}>
                                       {task.scorecard.totalScore || 0} / 50 ({task.scorecard.percentage || 0}%)
                                     </span>
                                   </div>
-                                  <div style={{ color: 'var(--color-text-secondary)', fontSize: '0.78rem' }}>
+                                  <div style={{ color: '#475569', fontSize: '0.78rem' }}>
                                     Official Scorecard issued by <strong>{task.scorecard.evaluatorName || 'Task Lead'}</strong> on{' '}
                                     {new Date(task.scorecard.evaluationDate || Date.now()).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
                                   </div>
@@ -11995,7 +12529,7 @@ const loadReimbursements = async (empId) => {
                                         setIsReviewModalOpen(true);
                                       }}
                                       className="btn btn-secondary"
-                                      style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(139,92,246,0.4)', color: '#c4b5fd' }}
+                                      style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#c4b5fd', color: '#6d28d9', backgroundColor: '#ffffff' }}
                                     >
                                       <History size={14} /> Review History ({rev.history.length})
                                     </button>
@@ -12018,7 +12552,7 @@ const loadReimbursements = async (empId) => {
 
                             {/* Actions for Active / In-progress tasks */}
                             {!isCompleted && (
-                              <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
+                              <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '0.75rem', paddingTop: '6px', borderTop: '1px solid #f1f5f9' }}>
                                 {isAssigned && (
                                   <button
                                     type="button"
@@ -12039,7 +12573,7 @@ const loadReimbursements = async (empId) => {
                                       setIsReviewModalOpen(true);
                                     }}
                                     className="btn btn-secondary"
-                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(139,92,246,0.4)', color: '#c4b5fd' }}
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#c4b5fd', color: '#6d28d9', backgroundColor: '#f5f3ff' }}
                                   >
                                     <History size={14} /> Review History ({rev.history.length})
                                   </button>
@@ -12054,7 +12588,7 @@ const loadReimbursements = async (empId) => {
                                       setIsClientDelayModalOpen(true);
                                     }}
                                     className="btn btn-secondary"
-                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: 'rgba(245,158,11,0.5)', color: '#f59e0b' }}
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#fcd34d', color: '#b45309', backgroundColor: '#fffbeb' }}
                                   >
                                     <Clock size={14} /> Waiting for Client Docs
                                   </button>
@@ -12066,7 +12600,7 @@ const loadReimbursements = async (empId) => {
                                       setIsClientDelayModalOpen(true);
                                     }}
                                     className="btn btn-secondary"
-                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#f59e0b', color: '#fde68a' }}
+                                    style={{ padding: '6px 14px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '5px', borderColor: '#f59e0b', color: '#92400e', backgroundColor: '#fef3c7' }}
                                   >
                                     <Clock size={14} /> Manage Delay & Follow-ups
                                   </button>
@@ -12086,8 +12620,8 @@ const loadReimbursements = async (empId) => {
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: '6px',
-                                    backgroundColor: isRework ? '#f97316' : undefined,
-                                    borderColor: isRework ? '#f97316' : undefined
+                                    backgroundColor: isRework ? '#ea580c' : undefined,
+                                    borderColor: isRework ? '#ea580c' : undefined
                                   }}
                                 >
                                   {isRework ? <RotateCcw size={15} /> : <Send size={15} />}
@@ -12322,6 +12856,28 @@ const loadReimbursements = async (empId) => {
           onApproveTask={handleApproveTask}
           onRequestRework={handleRequestRework}
           onReassignReviewer={handleReassignReviewer}
+        />
+      )}
+
+      {/* MONTHLY PERFORMANCE REPORT CARD MODAL (PHASE 4) */}
+      {isMonthlyReportModalOpen && selectedMonthlyReport && (
+        <MonthlyReportModal
+          key={`${selectedMonthlyReport.report_id}_${selectedMonthlyReport.status}_${monthlyReportAutoPrint ? 'dl' : 'view'}`}
+          isOpen={isMonthlyReportModalOpen}
+          onClose={() => {
+            setIsMonthlyReportModalOpen(false);
+            setSelectedMonthlyReport(null);
+            setMonthlyReportAutoPrint(false);
+          }}
+          report={selectedMonthlyReport}
+          currentUser={leadUser || hrUser || activeEmployee}
+          performanceTasks={performanceTasks}
+          autoPrint={monthlyReportAutoPrint}
+          onAutoPrintHandled={() => setMonthlyReportAutoPrint(false)}
+          onSaveDraftFeedback={handleSaveMonthlyReportFeedback}
+          onRecalculateDraft={handleRecalculateMonthlyDraft}
+          onFinalizeReport={handleFinalizeMonthlyReport}
+          onAcknowledgeReport={handleAcknowledgeMonthlyReport}
         />
       )}
     </div>

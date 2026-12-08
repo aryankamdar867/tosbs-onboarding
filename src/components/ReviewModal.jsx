@@ -168,9 +168,9 @@ export const ReviewModal = ({
   const inputStyle = {
     width: '100%',
     padding: '0.6rem 0.85rem',
-    backgroundColor: '#1e293b',
-    color: '#f8fafc',
-    border: '1px solid rgba(255,255,255,0.16)',
+    backgroundColor: '#ffffff',
+    color: '#0f172a',
+    border: '1px solid #cbd5e1',
     borderRadius: '8px',
     fontSize: '0.86rem',
     outline: 'none'
@@ -180,7 +180,7 @@ export const ReviewModal = ({
     display: 'block',
     fontSize: '0.76rem',
     fontWeight: 600,
-    color: '#cbd5e1',
+    color: '#334155',
     marginBottom: '5px'
   };
 
@@ -188,8 +188,8 @@ export const ReviewModal = ({
     <div style={{
       position: 'fixed',
       inset: 0,
-      backgroundColor: 'rgba(0,0,0,0.78)',
-      backdropFilter: 'blur(5px)',
+      backgroundColor: 'rgba(15,23,42,0.55)',
+      backdropFilter: 'blur(4px)',
       zIndex: 10045,
       display: 'flex',
       alignItems: 'center',
@@ -201,42 +201,43 @@ export const ReviewModal = ({
         width: '100%',
         maxWidth: '780px',
         maxHeight: '92vh',
-        backgroundColor: '#0f172a',
-        color: '#f8fafc',
+        backgroundColor: '#ffffff',
+        color: '#0f172a',
         borderRadius: '14px',
-        border: '1px solid rgba(139,92,246,0.4)',
+        border: '1px solid #cbd5e1',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        boxShadow: '0 24px 48px rgba(0,0,0,0.5)'
+        boxShadow: '0 24px 48px rgba(15,23,42,0.2)'
       }}>
         {/* Header */}
         <div style={{
           padding: '1.15rem 1.5rem',
-          borderBottom: '1px solid rgba(255,255,255,0.1)',
+          borderBottom: '1px solid #e2e8f0',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          backgroundColor: 'rgba(255,255,255,0.02)'
+          backgroundColor: '#f8fafc'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div style={{
               width: '38px',
               height: '38px',
               borderRadius: '10px',
-              backgroundColor: 'rgba(139,92,246,0.18)',
+              backgroundColor: '#f5f3ff',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              color: '#c4b5fd'
+              color: '#6d28d9',
+              border: '1px solid #ddd6fe'
             }}>
               <UserCheck size={20} />
             </div>
             <div>
-              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#fff' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700, color: '#0f172a' }}>
                 {canLeadReview ? 'Lead Review & Revision Console' : 'Submission & Review Audit Trail'}
               </h2>
-              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#94a3b8' }}>
+              <p style={{ margin: '2px 0 0', fontSize: '0.76rem', color: '#64748b' }}>
                 {task.title} • {task.employee_name} • Revisions: {normReview?.revision_count || 0}
               </p>
             </div>
@@ -244,14 +245,14 @@ export const ReviewModal = ({
           <button
             type="button"
             onClick={onClose}
-            style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.12)', color: '#cbd5e1', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}
+            style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#475569', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer' }}
           >
             <X size={18} />
           </button>
         </div>
 
         {/* Tabs */}
-        <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid rgba(255,255,255,0.08)', backgroundColor: 'rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', padding: '0 1.5rem', borderBottom: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
           {canLeadReview && isReviewable && (
             <button
               type="button"
@@ -260,10 +261,10 @@ export const ReviewModal = ({
                 padding: '0.7rem 1rem',
                 fontSize: '0.82rem',
                 fontWeight: activeTab === 'review' ? 700 : 500,
-                color: activeTab === 'review' ? '#c4b5fd' : '#94a3b8',
+                color: activeTab === 'review' ? '#6d28d9' : '#64748b',
                 background: 'none',
                 border: 'none',
-                borderBottom: activeTab === 'review' ? '2px solid #a78bfa' : '2px solid transparent',
+                borderBottom: activeTab === 'review' ? '2px solid #7c3aed' : '2px solid transparent',
                 cursor: 'pointer'
               }}
             >
@@ -277,10 +278,10 @@ export const ReviewModal = ({
               padding: '0.7rem 1rem',
               fontSize: '0.82rem',
               fontWeight: activeTab === 'history' ? 700 : 500,
-              color: activeTab === 'history' ? '#fbbf24' : '#94a3b8',
+              color: activeTab === 'history' ? '#b45309' : '#64748b',
               background: 'none',
               border: 'none',
-              borderBottom: activeTab === 'history' ? '2px solid #fbbf24' : '2px solid transparent',
+              borderBottom: activeTab === 'history' ? '2px solid #c8922a' : '2px solid transparent',
               cursor: 'pointer',
               display: 'flex',
               alignItems: 'center',
@@ -294,12 +295,12 @@ export const ReviewModal = ({
         {/* Body */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '1.35rem 1.5rem' }}>
           {successMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.35)', borderRadius: '8px', color: '#34d399', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '8px', color: '#047857', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <CheckCircle2 size={16} /> {successMsg}
             </div>
           )}
           {errorMsg && (
-            <div style={{ padding: '0.75rem 1rem', backgroundColor: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.35)', borderRadius: '8px', color: '#f87171', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ padding: '0.75rem 1rem', backgroundColor: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', color: '#dc2626', fontSize: '0.85rem', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <AlertTriangle size={16} /> {errorMsg}
             </div>
           )}
@@ -307,9 +308,9 @@ export const ReviewModal = ({
           {/* Review Summary & Deadlines Header */}
           <div style={{
             padding: '0.95rem 1.1rem',
-            backgroundColor: '#131d33',
+            backgroundColor: '#f8fafc',
             borderRadius: '10px',
-            border: '1px solid rgba(255,255,255,0.09)',
+            border: '1px solid #e2e8f0',
             marginBottom: '1rem',
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
@@ -317,30 +318,30 @@ export const ReviewModal = ({
             fontSize: '0.8rem'
           }}>
             <div>
-              <div style={{ color: '#94a3b8', fontSize: '0.7rem', textTransform: 'uppercase' }}>Employee</div>
-              <strong style={{ color: '#fff' }}>{task.employee_name}</strong>
+              <div style={{ color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 600 }}>Employee</div>
+              <strong style={{ color: '#0f172a' }}>{task.employee_name}</strong>
             </div>
             {(task.is_compliance || task.compliance) && (
               <div>
-                <div style={{ color: '#94a3b8', fontSize: '0.7rem', textTransform: 'uppercase' }}>Client & Compliance</div>
-                <strong style={{ color: '#fbbf24' }}>{task.compliance?.client_name || '—'}</strong>
-                <div style={{ fontSize: '0.72rem', color: '#cbd5e1' }}>{task.compliance?.category || task.category}{task.compliance?.subcategory ? ` / ${task.compliance.subcategory}` : ''}</div>
+                <div style={{ color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 600 }}>Client & Compliance</div>
+                <strong style={{ color: '#b45309' }}>{task.compliance?.client_name || '—'}</strong>
+                <div style={{ fontSize: '0.72rem', color: '#475569' }}>{task.compliance?.category || task.category}{task.compliance?.subcategory ? ` / ${task.compliance.subcategory}` : ''}</div>
               </div>
             )}
             <div>
-              <div style={{ color: '#94a3b8', fontSize: '0.7rem', textTransform: 'uppercase' }}>Internal Deadline</div>
-              <strong style={{ color: '#7dd3fc' }}>{formatDisplayDate(task.compliance?.internal_target_date || task.due_date)}</strong>
+              <div style={{ color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 600 }}>Internal Deadline</div>
+              <strong style={{ color: '#0369a1' }}>{formatDisplayDate(task.compliance?.internal_target_date || task.due_date)}</strong>
             </div>
             {task.compliance?.statutory_due_date && (
               <div>
-                <div style={{ color: '#94a3b8', fontSize: '0.7rem', textTransform: 'uppercase' }}>Statutory Deadline</div>
-                <strong style={{ color: '#fbbf24' }}>{formatDisplayDate(task.compliance.statutory_due_date)}</strong>
+                <div style={{ color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 600 }}>Statutory Deadline</div>
+                <strong style={{ color: '#b45309' }}>{formatDisplayDate(task.compliance.statutory_due_date)}</strong>
               </div>
             )}
             <div>
-              <div style={{ color: '#94a3b8', fontSize: '0.7rem', textTransform: 'uppercase' }}>Revision Metrics</div>
-              <strong style={{ color: '#fff' }}>{metrics.revisionCycles} Rework(s)</strong>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>Avg Review: {metrics.avgSubToReviewStr}</div>
+              <div style={{ color: '#64748b', fontSize: '0.7rem', textTransform: 'uppercase', fontWeight: 600 }}>Revision Metrics</div>
+              <strong style={{ color: '#0f172a' }}>{metrics.revisionCycles} Rework(s)</strong>
+              <div style={{ fontSize: '0.72rem', color: '#64748b' }}>Avg Review: {metrics.avgSubToReviewStr}</div>
             </div>
           </div>
 
@@ -349,9 +350,9 @@ export const ReviewModal = ({
               {/* Reviewer Assignment & Status Bar */}
               <div style={{
                 padding: '0.85rem 1rem',
-                backgroundColor: 'rgba(255,255,255,0.02)',
+                backgroundColor: '#f8fafc',
                 borderRadius: '10px',
-                border: '1px solid rgba(255,255,255,0.08)',
+                border: '1px solid #e2e8f0',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
@@ -359,7 +360,7 @@ export const ReviewModal = ({
                 gap: '0.75rem'
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '0.78rem', color: '#cbd5e1', fontWeight: 600 }}>Current Reviewer:</span>
+                  <span style={{ fontSize: '0.78rem', color: '#334155', fontWeight: 600 }}>Current Reviewer:</span>
                   <select
                     value={selectedReviewer}
                     onChange={(e) => setSelectedReviewer(e.target.value)}
@@ -382,9 +383,9 @@ export const ReviewModal = ({
                       fontWeight: 700,
                       borderRadius: '6px',
                       cursor: 'pointer',
-                      backgroundColor: 'rgba(200,146,42,0.2)',
-                      border: '1px solid rgba(200,146,42,0.45)',
-                      color: '#fbbf24',
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      color: '#b45309',
                       opacity: selectedReviewer === normReview?.current_reviewer ? 0.5 : 1
                     }}
                   >
@@ -403,9 +404,9 @@ export const ReviewModal = ({
                       fontWeight: 700,
                       borderRadius: '7px',
                       cursor: 'pointer',
-                      backgroundColor: 'rgba(56,189,248,0.16)',
-                      border: '1px solid rgba(56,189,248,0.4)',
-                      color: '#7dd3fc',
+                      backgroundColor: '#f0f9ff',
+                      border: '1px solid #bae6fd',
+                      color: '#0369a1',
                       display: 'flex',
                       alignItems: 'center',
                       gap: '5px'
@@ -414,23 +415,23 @@ export const ReviewModal = ({
                     <Clock size={14} /> Mark Under Review
                   </button>
                 ) : (
-                  <span style={{ padding: '4px 10px', borderRadius: '8px', fontSize: '0.74rem', fontWeight: 700, backgroundColor: 'rgba(56,189,248,0.18)', color: '#7dd3fc' }}>
+                  <span style={{ padding: '4px 10px', borderRadius: '8px', fontSize: '0.74rem', fontWeight: 700, backgroundColor: '#f0f9ff', color: '#0369a1', border: '1px solid #bae6fd' }}>
                     🔎 Currently Under Review
                   </span>
                 )}
               </div>
 
               {/* Latest Submission Content */}
-              <div style={{ padding: '1rem', backgroundColor: 'rgba(139,92,246,0.08)', border: '1px solid rgba(139,92,246,0.3)', borderRadius: '10px' }}>
+              <div style={{ padding: '1rem', backgroundColor: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
-                  <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#c4b5fd', textTransform: 'uppercase' }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#6d28d9', textTransform: 'uppercase' }}>
                     {task.status === 'resubmitted' ? `Resubmission #${normReview?.submission_count}` : `Submission #${normReview?.submission_count || 1}`}
                   </span>
-                  <span style={{ fontSize: '0.74rem', color: '#cbd5e1' }}>
+                  <span style={{ fontSize: '0.74rem', color: '#475569' }}>
                     Submitted: {task.submitted_at ? new Date(task.submitted_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                   </span>
                 </div>
-                <p style={{ margin: 0, fontSize: '0.86rem', color: '#f1f5f9', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
+                <p style={{ margin: 0, fontSize: '0.86rem', color: '#1e293b', whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>
                   "{latestSubmission?.submission_notes || task.submission_notes || 'No submission notes provided.'}"
                 </p>
                 {(latestSubmission?.deliverable_url || task.deliverable_url) && (
@@ -441,7 +442,7 @@ export const ReviewModal = ({
                         : `https://${latestSubmission?.deliverable_url || task.deliverable_url}`}
                       target="_blank"
                       rel="noreferrer"
-                      style={{ color: '#fbbf24', fontSize: '0.8rem', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      style={{ color: '#b45309', fontSize: '0.8rem', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}
                     >
                       <ExternalLink size={13} /> Open Deliverable Attachment / Link
                     </a>
@@ -460,9 +461,9 @@ export const ReviewModal = ({
                     cursor: 'pointer',
                     fontWeight: 700,
                     fontSize: '0.86rem',
-                    border: decisionMode === 'approve' ? '2px solid #10b981' : '1px solid rgba(255,255,255,0.12)',
-                    backgroundColor: decisionMode === 'approve' ? 'rgba(16,185,129,0.16)' : '#131d33',
-                    color: decisionMode === 'approve' ? '#34d399' : '#cbd5e1',
+                    border: decisionMode === 'approve' ? '2px solid #059669' : '1px solid #cbd5e1',
+                    backgroundColor: decisionMode === 'approve' ? '#ecfdf5' : '#f8fafc',
+                    color: decisionMode === 'approve' ? '#047857' : '#475569',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -480,9 +481,9 @@ export const ReviewModal = ({
                     cursor: 'pointer',
                     fontWeight: 700,
                     fontSize: '0.86rem',
-                    border: decisionMode === 'rework' ? '2px solid #f59e0b' : '1px solid rgba(255,255,255,0.12)',
-                    backgroundColor: decisionMode === 'rework' ? 'rgba(245,158,11,0.16)' : '#131d33',
-                    color: decisionMode === 'rework' ? '#fbbf24' : '#cbd5e1',
+                    border: decisionMode === 'rework' ? '2px solid #d97706' : '1px solid #cbd5e1',
+                    backgroundColor: decisionMode === 'rework' ? '#fffbeb' : '#f8fafc',
+                    color: decisionMode === 'rework' ? '#b45309' : '#475569',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -494,7 +495,7 @@ export const ReviewModal = ({
               </div>
 
               {decisionMode === 'approve' ? (
-                <div style={{ padding: '1rem', backgroundColor: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.28)', borderRadius: '10px' }}>
+                <div style={{ padding: '1rem', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '10px' }}>
                   <label style={labelStyle}>Approval Remarks (Optional)</label>
                   <textarea
                     rows={2}
@@ -510,9 +511,9 @@ export const ReviewModal = ({
                       onClick={() => handleApproveClick(false)}
                       style={{
                         padding: '0.55rem 1.1rem',
-                        backgroundColor: '#10b981',
-                        color: '#06281e',
-                        fontWeight: 800,
+                        backgroundColor: '#059669',
+                        color: '#ffffff',
+                        fontWeight: 700,
                         border: 'none',
                         borderRadius: '8px',
                         cursor: 'pointer',
@@ -536,7 +537,7 @@ export const ReviewModal = ({
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleRequestReworkSubmit} style={{ padding: '1rem', backgroundColor: 'rgba(245,158,11,0.07)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '10px' }}>
+                <form onSubmit={handleRequestReworkSubmit} style={{ padding: '1rem', backgroundColor: '#fffbeb', border: '1px solid #fde68a', borderRadius: '10px' }}>
                   <div style={{ marginBottom: '0.85rem' }}>
                     <label style={labelStyle}>Correction Reason / Review Comment *</label>
                     <textarea
@@ -579,7 +580,7 @@ export const ReviewModal = ({
                       <button
                         type="button"
                         onClick={handleAddChecklistItem}
-                        style={{ padding: '0 12px', backgroundColor: 'rgba(200,146,42,0.2)', border: '1px solid rgba(200,146,42,0.45)', color: '#fbbf24', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}
+                        style={{ padding: '0 12px', backgroundColor: '#ffffff', border: '1px solid #f59e0b', color: '#b45309', borderRadius: '8px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px' }}
                       >
                         <Plus size={14} /> Add
                       </button>
@@ -587,12 +588,12 @@ export const ReviewModal = ({
                     {checklistItems.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         {checklistItems.map((c, idx) => (
-                          <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 10px', backgroundColor: '#131d33', borderRadius: '6px', fontSize: '0.8rem' }}>
+                          <div key={c.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 10px', backgroundColor: '#ffffff', border: '1px solid #fde68a', borderRadius: '6px', fontSize: '0.8rem', color: '#0f172a' }}>
                             <span>{idx + 1}. {c.text}</span>
                             <button
                               type="button"
                               onClick={() => handleRemoveChecklistItem(c.id)}
-                              style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer' }}
+                              style={{ background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer' }}
                             >
                               <Trash2 size={13} />
                             </button>
@@ -608,9 +609,9 @@ export const ReviewModal = ({
                       disabled={isSubmitting}
                       style={{
                         padding: '0.55rem 1.2rem',
-                        backgroundColor: '#f59e0b',
-                        color: '#070b14',
-                        fontWeight: 800,
+                        backgroundColor: '#d97706',
+                        color: '#ffffff',
+                        fontWeight: 700,
                         border: 'none',
                         borderRadius: '8px',
                         cursor: 'pointer',
@@ -630,13 +631,13 @@ export const ReviewModal = ({
             /* IMMUTABLE REVIEW HISTORY TIMELINE */
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
               {!canLeadReview && (
-                <div style={{ padding: '0.7rem 0.9rem', backgroundColor: 'rgba(59,130,246,0.1)', border: '1px solid rgba(59,130,246,0.3)', borderRadius: '8px', fontSize: '0.78rem', color: '#93c5fd', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ padding: '0.7rem 0.9rem', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', fontSize: '0.78rem', color: '#1d4ed8', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <ShieldAlert size={15} /> Complete review history is immutable and read-only. Past reviewer decisions cannot be modified.
                 </div>
               )}
 
               {history.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8', fontSize: '0.86rem' }}>
+                <div style={{ textAlign: 'center', padding: '2rem', color: '#64748b', fontSize: '0.86rem' }}>
                   No submissions or review cycles recorded yet for this task.
                 </div>
               ) : (
@@ -654,21 +655,21 @@ export const ReviewModal = ({
                       key={entry.id}
                       style={{
                         padding: '1rem',
-                        backgroundColor: '#131d33',
+                        backgroundColor: '#f8fafc',
                         borderRadius: '10px',
                         border: isApproved
-                          ? '1px solid rgba(16,185,129,0.4)'
+                          ? '1px solid #a7f3d0'
                           : isRework
-                          ? '1px solid rgba(245,158,11,0.4)'
-                          : '1px solid rgba(139,92,246,0.35)'
+                          ? '1px solid #fde68a'
+                          : '1px solid #ddd6fe'
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '6px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ fontWeight: 800, fontSize: '0.86rem', color: '#fff' }}>
+                          <span style={{ fontWeight: 800, fontSize: '0.86rem', color: '#0f172a' }}>
                             Submission #{entry.submission_number}
                           </span>
-                          <span style={{ padding: '2px 8px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 700, backgroundColor: 'rgba(255,255,255,0.08)', color: '#cbd5e1' }}>
+                          <span style={{ padding: '2px 8px', borderRadius: '8px', fontSize: '0.7rem', fontWeight: 700, backgroundColor: '#e2e8f0', color: '#334155' }}>
                             {entry.type === 'resubmission' ? 'Resubmission' : 'Initial Submission'}
                           </span>
                         </div>
@@ -678,19 +679,19 @@ export const ReviewModal = ({
                           fontSize: '0.72rem',
                           fontWeight: 800,
                           backgroundColor: isApproved
-                            ? 'rgba(16,185,129,0.2)'
+                            ? '#ecfdf5'
                             : isRework
-                            ? 'rgba(245,158,11,0.2)'
+                            ? '#fffbeb'
                             : isUnderRev
-                            ? 'rgba(56,189,248,0.2)'
-                            : 'rgba(139,92,246,0.2)',
+                            ? '#f0f9ff'
+                            : '#f5f3ff',
                           color: isApproved
-                            ? '#34d399'
+                            ? '#047857'
                             : isRework
-                            ? '#fbbf24'
+                            ? '#b45309'
                             : isUnderRev
-                            ? '#7dd3fc'
-                            : '#c4b5fd'
+                            ? '#0369a1'
+                            : '#6d28d9'
                         }}>
                           {isApproved
                             ? '✓ Approved'
@@ -702,12 +703,12 @@ export const ReviewModal = ({
                         </span>
                       </div>
 
-                      <div style={{ fontSize: '0.76rem', color: '#94a3b8', marginBottom: '6px' }}>
-                        Submitted by <strong style={{ color: '#e2e8f0' }}>{entry.submitted_by}</strong> on{' '}
+                      <div style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '6px' }}>
+                        Submitted by <strong style={{ color: '#0f172a' }}>{entry.submitted_by}</strong> on{' '}
                         {entry.submitted_at ? new Date(entry.submitted_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                       </div>
 
-                      <div style={{ padding: '8px 10px', backgroundColor: 'rgba(255,255,255,0.03)', borderRadius: '6px', fontSize: '0.82rem', color: '#e2e8f0', whiteSpace: 'pre-wrap' }}>
+                      <div style={{ padding: '8px 10px', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', fontSize: '0.82rem', color: '#1e293b', whiteSpace: 'pre-wrap' }}>
                         {entry.submission_notes || 'No submission notes.'}
                         {entry.deliverable_url && (
                           <div style={{ marginTop: '4px' }}>
@@ -715,7 +716,7 @@ export const ReviewModal = ({
                               href={entry.deliverable_url.startsWith('http') ? entry.deliverable_url : `https://${entry.deliverable_url}`}
                               target="_blank"
                               rel="noreferrer"
-                              style={{ color: '#fbbf24', fontSize: '0.76rem', textDecoration: 'underline' }}
+                              style={{ color: '#b45309', fontSize: '0.76rem', textDecoration: 'underline', fontWeight: 600 }}
                             >
                               🔗 Deliverable Link ↗
                             </a>
@@ -728,38 +729,39 @@ export const ReviewModal = ({
                           marginTop: '8px',
                           padding: '8px 10px',
                           borderRadius: '6px',
-                          backgroundColor: isApproved ? 'rgba(16,185,129,0.08)' : 'rgba(245,158,11,0.08)',
-                          borderLeft: `3px solid ${isApproved ? '#10b981' : '#f59e0b'}`,
+                          backgroundColor: isApproved ? '#ecfdf5' : '#fffbeb',
+                          borderLeft: `3px solid ${isApproved ? '#059669' : '#d97706'}`,
                           fontSize: '0.8rem'
                         }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px', marginBottom: '4px', fontSize: '0.74rem', color: '#cbd5e1' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px', marginBottom: '4px', fontSize: '0.74rem', color: '#475569' }}>
                             <span>
-                              Reviewed by <strong style={{ color: '#fff' }}>{entry.reviewed_by || 'Lead'}</strong>
+                              Reviewed by <strong style={{ color: '#0f172a' }}>{entry.reviewed_by || 'Lead'}</strong>
                               {entry.reviewed_at ? ` • ${new Date(entry.reviewed_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}
                             </span>
                             {subToRevDuration && <span>Turnaround: <strong>{subToRevDuration}</strong></span>}
                           </div>
                           {entry.review_comments && (
-                            <p style={{ margin: '0 0 4px', color: '#f8fafc' }}>
+                            <p style={{ margin: '0 0 4px', color: '#0f172a' }}>
                               <strong>Review Comment:</strong> {entry.review_comments}
                             </p>
                           )}
                           {entry.instructions && (
-                            <p style={{ margin: '0 0 4px', color: '#fde68a', fontSize: '0.78rem' }}>
+                            <p style={{ margin: '0 0 4px', color: '#92400e', fontSize: '0.78rem' }}>
                               <strong>Instructions:</strong> {entry.instructions}
                             </p>
                           )}
                           {Array.isArray(entry.correction_checklist) && entry.correction_checklist.length > 0 && (
                             <div style={{ marginTop: '6px' }}>
-                              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#fde68a', marginBottom: '3px' }}>Correction Checklist:</div>
+                              <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#b45309', marginBottom: '3px' }}>Correction Checklist:</div>
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                                 {entry.correction_checklist.map((chk) => (
                                   <span key={chk.id} style={{
                                     padding: '2px 7px',
                                     borderRadius: '4px',
                                     fontSize: '0.72rem',
-                                    backgroundColor: chk.done ? 'rgba(16,185,129,0.18)' : 'rgba(255,255,255,0.06)',
-                                    color: chk.done ? '#34d399' : '#e2e8f0'
+                                    backgroundColor: chk.done ? '#ecfdf5' : '#ffffff',
+                                    color: chk.done ? '#047857' : '#334155',
+                                    border: `1px solid ${chk.done ? '#a7f3d0' : '#cbd5e1'}`
                                   }}>
                                     {chk.done ? '✓ ' : '☐ '}{chk.text}
                                   </span>
