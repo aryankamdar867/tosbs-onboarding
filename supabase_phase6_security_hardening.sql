@@ -165,8 +165,8 @@ BEGIN
     IF NEW.role IS DISTINCT FROM OLD.role
        OR NEW.status IS DISTINCT FROM OLD.status
        OR NEW.auth_user_id IS DISTINCT FROM OLD.auth_user_id
-       OR NEW.short_code IS DISTINCT FROM OLD.short_code THEN
-      RAISE EXCEPTION 'Security violation: only authorized HR Admins may modify profile role, status, or auth linkage.';
+       OR NEW.invite_token IS DISTINCT FROM OLD.invite_token THEN
+      RAISE EXCEPTION 'Security violation: only authorized HR Admins may modify profile role, status, invite token, or auth linkage.';
     END IF;
   END IF;
 

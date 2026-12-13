@@ -59,19 +59,28 @@ export default function RegisterPortal() {
         throw new Error('Credential creation finished but failed to resolve valid user session.');
       }
 
-      // 2. Clear out temp registration flags inside public database if profile ID is verified
+      // Bind Supabase Auth uid cleanly so subsequent profile & onboarding updates pass RLS
       if (profileId) {
+        const { error: linkErr } = await supabase.rpc('verify_and_link_employee_session', {
+          p_profile_id: profileId,
+          p_secret: password
+        });
+        if (linkErr) {
+          console.warn('Session link note:', linkErr.message);
+        }
+
         const { error: dbUpdateError } = await supabase
           .from('profiles')
           .update({
             role: 'employee',
+            login_password: password,
+            auth_user_id: authData.user.id,
             updated_at: new Date().toISOString()
           })
           .eq('id', profileId);
 
         if (dbUpdateError) {
           console.error("Profiles sync structural failure:", dbUpdateError.message);
-          // Don't halt the flow completely if auth succeeded, but let the dev know
         }
       }
 

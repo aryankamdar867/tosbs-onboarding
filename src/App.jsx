@@ -66,6 +66,10 @@ import {
   syncExitLetterWithEmployee
 } from './utils/letterHelpers';
 import {
+  establishStaffSupabaseSession,
+  establishEmployeeSupabaseSession
+} from './utils/authSession';
+import {
   computeMonthlyEmployeeReport,
   getPreviousMonthStr,
   getPendingMonthEndAutoMonths,
@@ -552,13 +556,44 @@ function App() {
   useEffect(() => {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session) return;
-      const role = session.user.user_metadata?.role;
-      if (role === 'hr') {
-        setHrUser({ email: session.user.email, name: 'HR Admin' });
+
+      // Check server-bound portal staff/employee session first
+      let serverSession = null;
+      try {
+        const { data: rpcRows } = await supabase.rpc('get_current_portal_session');
+        if (Array.isArray(rpcRows) && rpcRows[0]) serverSession = rpcRows[0];
+      } catch {}
+
+      const role = serverSession?.staff_role || session.user.user_metadata?.role;
+      if (role === 'hr' || role === 'admin') {
+        setHrUser({ email: session.user.email || 'hr@tosbs.com', name: serverSession?.staff_name || 'HR Admin', role: 'admin' });
         setCurrentView('hr-dashboard');
         loadHrCelebrations();
+        loadPerformanceData();
+        loadMonthlyReports();
+      } else if (['lead_amar', 'lead_ruchi', 'lead_riya', 'lead_hr'].includes(role)) {
+        const idMap = { lead_amar: 'amar', lead_ruchi: 'ruchi', lead_riya: 'riya', lead_hr: 'hr' };
+        setLeadUser({
+          id: idMap[role] || 'lead',
+          username: idMap[role] || 'lead',
+          name: serverSession?.staff_name || 'Task Lead',
+          role
+        });
+        setCurrentView('performance-dashboard');
+        loadPerformanceData();
+        loadComplianceData();
+        loadMonthlyReports();
+        loadEmployees();
       } else {
-        const { data } = await supabase.from('profiles').select('*').eq('auth_user_id', session.user.id).single();
+        let data = null;
+        if (serverSession?.profile_id) {
+          const res = await supabase.from('profiles').select('*').eq('id', serverSession.profile_id).maybeSingle();
+          data = res.data;
+        }
+        if (!data) {
+          const res = await supabase.from('profiles').select('*').eq('auth_user_id', session.user.id).maybeSingle();
+          data = res.data;
+        }
         if (data) {
           const blockCheck = await verifyActiveAccountBeforeLogin(data);
           if (blockCheck.blocked) {
@@ -948,21 +983,24 @@ function App() {
     }
     setRegError('');
     try {
-      // 1. Direct Supabase check by short_code (case-insensitive) or invite_token
+      // 1. Direct Supabase check by invite_token (or short_code when column present)
       let profile = null;
       try {
         const { data } = await supabase
           .from('profiles')
           .select('*')
-          .or(`short_code.ilike.${cleanToken},invite_token.eq.${cleanToken}`)
+          .ilike('invite_token', cleanToken)
           .maybeSingle();
         if (data) profile = data;
       } catch (e) {}
 
-      // Fallback check on invite_token directly (case-insensitive)
       if (!profile) {
         try {
-          const { data } = await supabase.from('profiles').select('*').ilike('invite_token', cleanToken).maybeSingle();
+          const { data } = await supabase
+            .from('profiles')
+            .select('*')
+            .ilike('short_code', cleanToken)
+            .maybeSingle();
           if (data) profile = data;
         } catch (e) {}
       }
@@ -1027,7 +1065,7 @@ function App() {
       setRegError('Failed to validate code. Please try again.');
     }
   };
-  const handlePerformanceLogin = (e) => {
+  const handlePerformanceLogin = async (e) => {
     e.preventDefault();
     setPerfLoginError('');
     const userClean = (perfEmail || '').trim().toLowerCase();
@@ -1078,6 +1116,19 @@ function App() {
     }
 
     if (matched) {
+      try {
+        await establishStaffSupabaseSession(supabase, {
+          username: userClean,
+          password: passClean,
+          staffRole: matched.role,
+          staffName: matched.name
+        });
+      } catch (authErr) {
+        console.error('Staff Auth Session error:', authErr);
+        setPerfLoginError('Could not establish authenticated Lead session: ' + (authErr.message || 'Check Supabase Auth configuration.'));
+        return;
+      }
+
       setLeadUser(matched);
       setPerfLoginError('');
       setCurrentView('performance-dashboard');
@@ -1090,7 +1141,7 @@ function App() {
     }
   };
 
-  const handleHrLogin = (e) => {
+  const handleHrLogin = async (e) => {
     e.preventDefault();
     setHrLoginError('');
     const emailClean = (hrEmail || '').trim().toLowerCase();
@@ -1105,7 +1156,20 @@ function App() {
     const isGeneralHr = (emailClean === 'hrtosbs' || emailClean === 'admin@tosbs.com' || emailClean === 'hr@tosbs.com' || emailClean === 'hr') && (passClean === 'tosbs@011' || passClean === 'hr@011' || passClean === 'tosbs');
 
     if (isGeneralHr) {
-      setHrUser({ email: 'hrtosbs@tosbs.com', name: 'HR Admin', role: 'admin' });
+      try {
+        await establishStaffSupabaseSession(supabase, {
+          username: emailClean,
+          password: passClean,
+          staffRole: 'hr',
+          staffName: 'HR Admin'
+        });
+      } catch (authErr) {
+        console.error('HR Auth Session error:', authErr);
+        setHrLoginError('Could not establish authenticated HR session: ' + (authErr.message || 'Check Supabase Auth configuration.'));
+        return;
+      }
+
+      setHrUser({ email: 'hr@tosbs.com', name: 'HR Admin', role: 'admin' });
       setHrLoginError('');
       setCurrentView('hr-dashboard');
       loadHrCelebrations();
@@ -1123,18 +1187,36 @@ function App() {
     setShortCodeLoading(true);
     setShortCodeError('');
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from('profiles')
         .select('*')
-        .eq('short_code', code)
+        .ilike('invite_token', code)
         .maybeSingle();
+
+      if (!data && !error) {
+        const scRes = await supabase.from('profiles').select('*').ilike('short_code', code).maybeSingle();
+        if (!scRes.error && scRes.data) data = scRes.data;
+      }
 
       if (error) throw error;
       if (!data) { setShortCodeError('Short code not found. Please check with HR.'); setShortCodeLoading(false); return; }
       if ((data.employee_pin || '').trim() !== pin) { setShortCodeError('Incorrect PIN. Please check with HR.'); setShortCodeLoading(false); return; }
 
+      try {
+        await establishEmployeeSupabaseSession(supabase, {
+          profile: data,
+          secret: data.login_password || data.temp_password || pin
+        });
+      } catch (authErr) {
+        console.error('Short-code session error:', authErr);
+        setShortCodeError(authErr.message || 'Failed to establish authenticated session. Please contact HR.');
+        setShortCodeLoading(false);
+        return;
+      }
+
       const blockCheck = await verifyActiveAccountBeforeLogin(data);
       if (blockCheck.blocked) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
         setShortCodeError(blockCheck.message);
         setShortCodeLoading(false);
         return;
@@ -1195,12 +1277,25 @@ function App() {
 
     if (error || !data) { setEmpLoginError('No account found with this email.'); return; }
     if (data.status === 'invited') { setEmpLoginError('Please use your invite link to register first.'); return; }
+    if ((data.login_password || '').trim() !== empLoginPassword.trim()) { setEmpLoginError('Incorrect password.'); return; }
+
+    try {
+      await establishEmployeeSupabaseSession(supabase, {
+        profile: data,
+        secret: empLoginPassword.trim()
+      });
+    } catch (authErr) {
+      console.error('Employee Auth session error:', authErr);
+      setEmpLoginError(authErr.message || 'Unable to establish authenticated session. Please contact HR.');
+      return;
+    }
+
     const blockCheck = await verifyActiveAccountBeforeLogin(data);
     if (blockCheck.blocked) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
       setEmpLoginError(blockCheck.message);
       return;
     }
-    if ((data.login_password || '').trim() !== empLoginPassword.trim()) { setEmpLoginError('Incorrect password.'); return; }
     setActiveEmployee(data);
     const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', data.id).single();
 
@@ -1445,25 +1540,17 @@ function App() {
     if (regPassword.length < 6) { setRegError('Password must be at least 6 characters.'); return; }
 
     try {
-      let authUserId = null;
-      try {
-        const { data } = await supabase.auth.signUp({
-          email: activeEmployee.email,
-          password: regPassword,
-        });
-        if (data?.user?.id) {
-          authUserId = data.user.id;
-        }
-      } catch (authErr) {
-        console.warn('Supabase Auth signUp note:', authErr);
-      }
+      const authData = await establishEmployeeSupabaseSession(supabase, {
+        profile: { ...activeEmployee, login_password: regPassword },
+        secret: regTempPassword.trim()
+      });
 
       const updatePayload = {
         status: 'registered',
         login_password: regPassword,
       };
-      if (authUserId) {
-        updatePayload.auth_user_id = authUserId;
+      if (authData?.user?.id) {
+        updatePayload.auth_user_id = authData.user.id;
       }
 
       const { error: dbError } = await supabase
@@ -1732,6 +1819,7 @@ function App() {
     // 1. Reset all session-scoped state first
     setActiveEmployee(null);
     setHrUser(null);
+    setLeadUser(null);
     setActiveEmpDetails(null);
     setTodayAttendance(null);
     setAttendanceHistory([]);
@@ -1796,6 +1884,7 @@ function App() {
 
     // 1. Reset all session-scoped state first
     setHrUser(null);
+    setLeadUser(null);
     setActiveEmployee(null);
     setActiveEmpDetails(null);
     setTodayAttendance(null);
@@ -4415,13 +4504,14 @@ const loadReimbursements = async (empId) => {
       };
 
       if (taskItem.doc_id) {
-        await supabase
+        const { error: updateErr } = await supabase
           .from('employee_documents')
           .update({
             file_url: JSON.stringify(updated),
             uploaded_at: now
           })
           .eq('id', taskItem.doc_id);
+        if (updateErr) throw updateErr;
       }
 
       setPerformanceTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
@@ -4430,6 +4520,7 @@ const loadReimbursements = async (empId) => {
       }
     } catch (err) {
       console.error('Error updating task status:', err);
+      alert('Failed to update task status: ' + (err?.message || 'Permission or database error'));
     }
   };
 
@@ -5670,11 +5761,13 @@ const loadReimbursements = async (empId) => {
 
     try {
       if (taskItem.doc_id) {
-        await supabase.from('employee_documents').delete().eq('id', taskItem.doc_id);
+        const { error: delErr } = await supabase.from('employee_documents').delete().eq('id', taskItem.doc_id);
+        if (delErr) throw delErr;
       }
       setPerformanceTasks(prev => prev.filter(t => t.id !== taskItem.id));
     } catch (err) {
       console.error('Error deleting task:', err);
+      alert('Failed to delete task: ' + (err?.message || 'Permission error'));
     }
   };
 
@@ -6068,13 +6161,19 @@ const loadReimbursements = async (empId) => {
         education_history: educationHistory, employment_history: employmentHistory,
         location_verified: locationVerified, location_distance_m: locationDistance,
       };
-      await supabase.from('employee_details').upsert(detailRecord, { onConflict: 'employee_id' });
+      const { error: detErr } = await supabase.from('employee_details').upsert(detailRecord, { onConflict: 'employee_id' });
+      if (detErr) throw detErr;
 
-      for (const doc of uploadedDocs) await supabase.from('employee_documents').insert(doc);
-      if (selfieImage) {
-        await supabase.from('employee_documents').insert({ employee_id: activeEmployee.id, document_type: 'selfie', file_name: 'live_selfie.jpg', file_url: selfieImage });
+      for (const doc of uploadedDocs) {
+        const { error: docErr } = await supabase.from('employee_documents').insert(doc);
+        if (docErr) throw docErr;
       }
-      await supabase.from('profiles').update({ status: 'digilocker_verified', declaration: declaration }).eq('id', activeEmployee.id);
+      if (selfieImage) {
+        const { error: selfieErr } = await supabase.from('employee_documents').insert({ employee_id: activeEmployee.id, document_type: 'selfie', file_name: 'live_selfie.jpg', file_url: selfieImage });
+        if (selfieErr) throw selfieErr;
+      }
+      const { error: profErr } = await supabase.from('profiles').update({ status: 'digilocker_verified', declaration: declaration }).eq('id', activeEmployee.id);
+      if (profErr) throw profErr;
       setActiveEmployee(prev => ({ ...prev, status: 'digilocker_verified' }));
 
       // Automatically post a welcome announcement to the Announcements tab
@@ -6670,6 +6769,15 @@ const loadReimbursements = async (empId) => {
           onSignOut={() => {
             setLeadUser(null);
             setCurrentView('splash');
+            try {
+              sessionStorage.clear();
+              Object.keys(localStorage).forEach(key => {
+                if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+                  localStorage.removeItem(key);
+                }
+              });
+              Promise.resolve(supabase.auth.signOut({ scope: 'local' })).catch(() => {});
+            } catch {}
           }}
           performanceTasks={performanceTasks}
           performanceLoading={performanceLoading}
