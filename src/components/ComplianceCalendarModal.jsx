@@ -9,6 +9,7 @@ import {
   getAssessmentYearOptions,
   formatDisplayDate
 } from '../utils/complianceHelpers';
+import WorkloadAssignmentBanner from './WorkloadAssignmentBanner';
 
 /**
  * ComplianceCalendarModal
@@ -21,6 +22,7 @@ export const ComplianceCalendarModal = ({
   entry = null, // null for create, merged item for edit
   defaultDate = '',
   employees = [],
+  performanceTasks = [],
   categories = DEFAULT_COMPLIANCE_CATEGORIES,
   currentUser = null,
   onSaveComplianceEntry = async () => {}
@@ -692,6 +694,16 @@ export const ComplianceCalendarModal = ({
                         style={inputStyle}
                       />
                     </div>
+
+                    {assignedEmployeeId && (
+                      <WorkloadAssignmentBanner
+                        employeeId={assignedEmployeeId}
+                        employees={employees}
+                        performanceTasks={performanceTasks}
+                        excludeTaskId={existingTask?.id}
+                        newEstimatedHours={estimatedHours}
+                      />
+                    )}
                   </>
                 )}
 

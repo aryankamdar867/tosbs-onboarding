@@ -3,10 +3,11 @@ import {
   Users, CheckSquare, Clock, FileText, CheckCircle2,
   Star, Plus, Search, Eye, Edit3, Trash2, LogOut,
   Target, Award, TrendingUp, Filter, RefreshCw, Send, AlertCircle,
-  Calendar, Bell, History, UserCheck
+  Calendar, Bell, History, UserCheck, Activity
 } from 'lucide-react';
 import ComplianceCalendarView from './ComplianceCalendarView';
 import MonthlyReportsView from './MonthlyReportsView';
+import WorkloadRadarView from './WorkloadRadarView';
 import {
   getEffectiveDeadlineStatus,
   formatDisplayDate,
@@ -28,6 +29,8 @@ export const PerformanceDashboard = ({
   mergedComplianceItems = [],
   complianceConfig = null,
   leadNotifications = [],
+  unreadNotificationCount = 0,
+  onOpenNotificationCenter = null,
   onOpenTaskModal,
   onOpenScorecardModal,
   onOpenDelayModal,
@@ -49,7 +52,7 @@ export const PerformanceDashboard = ({
   onDeleteTask,
   onRefreshTasks
 }) => {
-  const [activeTab, setActiveTab] = useState('my_tasks'); // 'my_tasks' | 'awaiting_review' | 'blocked_client_docs' | 'compliance_calendar' | 'all_tasks' | 'scorecards'
+  const [activeTab, setActiveTab] = useState('my_tasks'); // 'my_tasks' | 'awaiting_review' | 'blocked_client_docs' | 'compliance_calendar' | 'monthly_reports' | 'workload_radar' | 'all_tasks' | 'scorecards'
   const [showAlertsPanel, setShowAlertsPanel] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [employeeFilter, setEmployeeFilter] = useState('all');
@@ -416,6 +419,30 @@ export const PerformanceDashboard = ({
           </button>
 
           <button
+            onClick={() => setActiveTab('workload_radar')}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              width: '100%',
+              padding: '0.7rem 1rem',
+              borderRadius: '8px',
+              fontWeight: activeTab === 'workload_radar' ? 700 : 500,
+              fontSize: '0.88rem',
+              textAlign: 'left',
+              border: 'none',
+              cursor: 'pointer',
+              backgroundColor: activeTab === 'workload_radar' ? '#f0f9ff' : 'transparent',
+              color: activeTab === 'workload_radar' ? '#0369a1' : '#475569',
+              borderLeft: activeTab === 'workload_radar' ? '3px solid #0284c7' : '3px solid transparent',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <Activity size={18} />
+            <span style={{ flex: 1 }}>Workload Radar</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('all_tasks')}
             style={{
               display: 'flex',
@@ -531,6 +558,8 @@ export const PerformanceDashboard = ({
                 ? 'Statutory & Compliance Calendar'
                 : activeTab === 'monthly_reports'
                 ? 'Monthly Employee Performance Report Cards'
+                : activeTab === 'workload_radar'
+                ? 'Team Workload Radar & Capacity Overview'
                 : activeTab === 'scorecards'
                 ? 'Official Task Scorecards Archive'
                 : 'All Company Tasks & Deliverables'}
@@ -540,6 +569,8 @@ export const PerformanceDashboard = ({
                 ? 'Manage GST, Income Tax, TDS & Audit statutory deadlines, internal targets, and compliance tasks.'
                 : activeTab === 'monthly_reports'
                 ? 'Generate, review, add lead feedback, finalize snapshots, and export monthly employee performance reports.'
+                : activeTab === 'workload_radar'
+                ? 'Monitor employee active task load, estimated hours, bottlenecks, and available team capacity.'
                 : 'Assign tasks, monitor employee progress, review deliverables, and generate official scorecards.'}
             </p>
           </div>
@@ -547,12 +578,22 @@ export const PerformanceDashboard = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', position: 'relative' }}>
             <button
               type="button"
-              onClick={() => setShowAlertsPanel(prev => !prev)}
+              onClick={() => {
+                if (onOpenNotificationCenter) onOpenNotificationCenter();
+                else setShowAlertsPanel(prev => !prev);
+              }}
               className="btn btn-secondary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 0.9rem', color: '#0f172a', backgroundColor: '#ffffff', borderColor: '#cbd5e1' }}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.82rem', padding: '0.55rem 0.9rem', color: '#0f172a', backgroundColor: '#ffffff', borderColor: unreadNotificationCount > 0 ? '#f59e0b' : '#cbd5e1' }}
             >
-              <Bell size={15} color={leadNotifications.length > 0 ? '#d97706' : '#64748b'} />
-              Alerts ({leadNotifications.length})
+              <Bell size={15} color={unreadNotificationCount > 0 || leadNotifications.length > 0 ? '#d97706' : '#64748b'} />
+              Notifications
+              {unreadNotificationCount > 0 ? (
+                <span style={{ padding: '1px 7px', borderRadius: '10px', fontSize: '0.7rem', fontWeight: 800, backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}>
+                  {unreadNotificationCount}
+                </span>
+              ) : (
+                <span>({leadNotifications.length})</span>
+              )}
             </button>
             <button
               onClick={onRefreshTasks}
@@ -643,6 +684,30 @@ export const PerformanceDashboard = ({
             onOpenReportModal={onOpenMonthlyReportModal}
             onDownloadReportPdf={onDownloadMonthlyReportPdf}
             onFinalizeReport={onFinalizeMonthlyReport}
+          />
+        ) : activeTab === 'workload_radar' ? (
+          <WorkloadRadarView
+            leadUser={leadUser}
+            isHrFirmWide={leadUser?.id === 'hr'}
+            employees={employees}
+            performanceTasks={performanceTasks}
+            mergedComplianceItems={mergedComplianceItems}
+            onAssignTaskForEmployee={(empWorkload) => {
+              onOpenTaskModal(
+                {
+                  employee_id: empWorkload.employee_id,
+                  employee_name: empWorkload.employee_name,
+                  employee_code: empWorkload.employee_code,
+                  employee_position: empWorkload.position,
+                  assigned_by: leadUser?.name || 'Task Lead'
+                },
+                'create'
+              );
+            }}
+            onInspectEmployeeTasks={(empId) => {
+              setEmployeeFilter(empId);
+              setActiveTab('all_tasks');
+            }}
           />
         ) : (
         <>

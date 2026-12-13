@@ -71,11 +71,13 @@ export const DEFAULT_COMPLIANCE_CATEGORIES = [
 
 export const DEFAULT_REMINDER_SETTINGS = {
   enabled: true,
+  task_days_before: [3, 1],
   internal_days_before: [7, 3, 1],
   statutory_days_before: [15, 7, 3, 1],
   overdue_max_reminders: 3,
   overdue_interval_days: 3,
   review_sla_hours: 48,
+  rework_followup_hours: 48,
   notify_on_assignment: true,
   notify_on_deadline_change: true,
   notify_on_submission_approval: true

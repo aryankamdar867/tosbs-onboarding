@@ -19,14 +19,15 @@ import ComplianceConfigModal from './components/ComplianceConfigModal';
 import ReviewModal from './components/ReviewModal';
 import MonthlyReportModal from './components/MonthlyReportModal';
 import MonthlyReportsView from './components/MonthlyReportsView';
+import NotificationCenterModal from './components/NotificationCenterModal';
+import WorkloadRadarView from './components/WorkloadRadarView';
 import {
   DEFAULT_COMPLIANCE_CATEGORIES,
   DEFAULT_REMINDER_SETTINGS,
   getTodayISTString,
   getEffectiveDeadlineStatus,
   formatDisplayDate,
-  mergeCalendarAndTasks,
-  evaluateComplianceReminders
+  mergeCalendarAndTasks
 } from './utils/complianceHelpers';
 import {
   canReviewTask,
@@ -34,10 +35,18 @@ import {
   buildMarkUnderReviewPayload,
   buildLeadReviewDecisionPayload,
   buildReassignReviewerPayload,
-  evaluateReviewSlaReminders,
   REVIEWABLE_STATUSES,
   isAuthorizedLeadOrAdmin
 } from './utils/reviewHelpers';
+import {
+  NOTIFICATION_EVENTS,
+  DEFAULT_NOTIFICATION_PREFS,
+  dispatchNotification,
+  isNotificationVisibleToActor,
+  normalizeNotificationRecord,
+  validateNotificationTargetAccess,
+  evaluateAllScheduledReminders
+} from './utils/notificationHelpers';
 import {
   sendResendEmail,
   sendOfferLetterEmail,
@@ -72,7 +81,7 @@ import {
   Lock, ArrowRight, MapPin, Building, CreditCard, Bell, CalendarDays, Gift,
   UserMinus, AlertCircle, Calendar, FileCheck, Printer, Download,
   StickyNote, Pin, Tag, Edit3, TrendingUp, Target, CheckSquare, Star, Send,
-  Mail, Loader2, History, RotateCcw, BarChart2
+  Mail, Loader2, History, RotateCcw, BarChart2, Activity
 } from 'lucide-react';
 // Festival calendar — auto-checked against today's date, no manual entry needed.
 // Fixed-date festivals repeat every year. Movable ones (Holi, Eid, Diwali, etc.)
@@ -400,6 +409,13 @@ function App() {
   const [calendarDefaultDate, setCalendarDefaultDate] = useState('');
   const [isComplianceConfigModalOpen, setIsComplianceConfigModalOpen] = useState(false);
 
+  // Phase 5: Centralized Notification Centre, Read Tracking & Preferences State
+  const [allSystemNotifications, setAllSystemNotifications] = useState([]);
+  const [isNotificationCenterOpen, setIsNotificationCenterOpen] = useState(false);
+  const [notificationReadMap, setNotificationReadMap] = useState({});
+  const [notificationPrefs, setNotificationPrefs] = useState(DEFAULT_NOTIFICATION_PREFS);
+  const autoReminderCheckedRef = useRef('');
+
   // Performance Lead Portal State (Amar, Ruchi, Riya, HR)
   const [leadUser, setLeadUser] = useState(null);
   const [perfEmail, setPerfEmail] = useState('');
@@ -636,6 +652,291 @@ function App() {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadUser, hrUser, employees.length, performanceLoading, monthlyReportsLoading]);
+
+  // Phase 5: Load unified notifications & per-user preferences
+  const getNotificationActorKey = (actor) => {
+    if (!actor) return 'anon';
+    return String(actor.id || actor.email || actor.name || 'anon').toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+  };
+
+  const getUnreadCountForActor = (actor) => {
+    if (!actor) return 0;
+    const relevantTasks = actor.id === activeEmployee?.id && !leadUser && !hrUser ? employeeTasks : performanceTasks;
+    return (allSystemNotifications || []).filter(raw => {
+      if (!raw || raw.is_announcement) return false;
+      if (!isNotificationVisibleToActor(raw, actor, relevantTasks)) return false;
+      const norm = normalizeNotificationRecord(raw, notificationReadMap);
+      return Boolean(norm && !norm.is_read);
+    }).length;
+  };
+
+  const loadPhase5NotificationsAndPrefs = async (actorOverride = null) => {
+    const actor = actorOverride || leadUser || hrUser || activeEmployee;
+    if (!actor) return [];
+
+    const actorKey = getNotificationActorKey(actor);
+    try {
+      const cachedReads = localStorage.getItem(`tosbs_p5_reads_${actorKey}`);
+      if (cachedReads) setNotificationReadMap(JSON.parse(cachedReads));
+    } catch {}
+
+    try {
+      const cachedPrefs = localStorage.getItem(`tosbs_p5_prefs_${actorKey}`);
+      if (cachedPrefs) {
+        setNotificationPrefs({ ...DEFAULT_NOTIFICATION_PREFS, ...JSON.parse(cachedPrefs) });
+      }
+    } catch {}
+
+    try {
+      const { data: notifsData, error: notifsErr } = await supabase
+        .from('notifications')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      if (!notifsErr && Array.isArray(notifsData)) {
+        setAllSystemNotifications(notifsData);
+        setLeadNotifications(notifsData.filter(n => !n.is_announcement));
+      }
+
+      // Load user preferences stored in employee_documents
+      const { data: prefDocs } = await supabase
+        .from('employee_documents')
+        .select('*')
+        .eq('document_type', 'notification_preferences')
+        .order('uploaded_at', { ascending: false })
+        .limit(30);
+
+      if (Array.isArray(prefDocs)) {
+        const matched = prefDocs.find(d => {
+          try {
+            const p = typeof d.file_url === 'string' && d.file_url.startsWith('{') ? JSON.parse(d.file_url) : {};
+            return p.actor_key === actorKey;
+          } catch {
+            return false;
+          }
+        });
+        if (matched) {
+          const parsed = JSON.parse(matched.file_url);
+          if (parsed.prefs) {
+            setNotificationPrefs({ ...DEFAULT_NOTIFICATION_PREFS, ...parsed.prefs });
+          }
+        }
+      }
+
+      return notifsData || [];
+    } catch (err) {
+      console.error('Error loading Phase 5 notifications:', err);
+      return [];
+    }
+  };
+
+  useEffect(() => {
+    const actor = leadUser || hrUser || activeEmployee;
+    if (!actor) return;
+    loadPhase5NotificationsAndPrefs(actor);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadUser?.name, hrUser?.email, activeEmployee?.id]);
+
+  // Phase 5: Sync reminders idempotently once per manager session when tasks/config settle
+  useEffect(() => {
+    const actor = leadUser || hrUser;
+    if (!actor || performanceLoading) return;
+    if (!performanceTasks || performanceTasks.length === 0) return;
+    const key = `${getNotificationActorKey(actor)}_${getTodayISTString()}`;
+    if (autoReminderCheckedRef.current === key) return;
+
+    const timer = setTimeout(() => {
+      if (autoReminderCheckedRef.current === key) return;
+      autoReminderCheckedRef.current = key;
+      handleRunComplianceReminderCheck({ silent: true });
+    }, 1200);
+
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leadUser, hrUser, performanceTasks.length, performanceLoading]);
+
+  const handleMarkNotificationRead = async (notif) => {
+    if (!notif?.id) return;
+    const actor = leadUser || hrUser || activeEmployee;
+    const actorKey = getNotificationActorKey(actor);
+    const now = new Date().toISOString();
+
+    setNotificationReadMap(prev => {
+      const next = { ...prev, [notif.id]: now };
+      try {
+        localStorage.setItem(`tosbs_p5_reads_${actorKey}`, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    setAllSystemNotifications(prev =>
+      prev.map(n => (n.id === notif.id ? { ...n, is_read: true, read_at: n.read_at || now } : n))
+    );
+    setNotifications(prev =>
+      prev.map(n => (n.id === notif.id ? { ...n, is_read: true, read_at: n.read_at || now } : n))
+    );
+    setLeadNotifications(prev =>
+      prev.map(n => (n.id === notif.id ? { ...n, is_read: true, read_at: n.read_at || now } : n))
+    );
+
+    try {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true, read_at: now, read_by_actor: actor?.name || actor?.full_name || actorKey })
+        .eq('id', notif.id);
+    } catch {
+      // Safe fallback if SQL migration columns are not applied yet
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async (scopedList = []) => {
+    const actor = leadUser || hrUser || activeEmployee;
+    const actorKey = getNotificationActorKey(actor);
+    const now = new Date().toISOString();
+    const unreadIds = (scopedList || []).filter(n => !n.is_read && n.id).map(n => n.id);
+    if (unreadIds.length === 0) return;
+
+    setNotificationReadMap(prev => {
+      const next = { ...prev };
+      for (const id of unreadIds) next[id] = now;
+      try {
+        localStorage.setItem(`tosbs_p5_reads_${actorKey}`, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    const idSet = new Set(unreadIds);
+    const patchFn = list => list.map(n => (idSet.has(n.id) ? { ...n, is_read: true, read_at: n.read_at || now } : n));
+    setAllSystemNotifications(patchFn);
+    setNotifications(patchFn);
+    setLeadNotifications(patchFn);
+
+    try {
+      await supabase
+        .from('notifications')
+        .update({ is_read: true, read_at: now, read_by_actor: actor?.name || actor?.full_name || actorKey })
+        .in('id', unreadIds);
+    } catch {
+      // Safe fallback
+    }
+  };
+
+  const handleSaveNotificationPrefs = async (newPrefs) => {
+    const actor = leadUser || hrUser || activeEmployee;
+    if (!actor) throw new Error('No signed-in user session.');
+    const actorKey = getNotificationActorKey(actor);
+    const mergedPrefs = { ...DEFAULT_NOTIFICATION_PREFS, ...(newPrefs || {}) };
+    setNotificationPrefs(mergedPrefs);
+
+    try {
+      localStorage.setItem(`tosbs_p5_prefs_${actorKey}`, JSON.stringify(mergedPrefs));
+    } catch {}
+
+    const anchorEmpId = activeEmployee?.id || employees?.[0]?.id;
+    if (!anchorEmpId) return;
+
+    const now = new Date().toISOString();
+    const docPayload = { actor_key: actorKey, prefs: mergedPrefs, updated_at: now };
+
+    const { data: existingDocs } = await supabase
+      .from('employee_documents')
+      .select('*')
+      .eq('document_type', 'notification_preferences')
+      .order('uploaded_at', { ascending: false })
+      .limit(30);
+
+    const existingDoc = (existingDocs || []).find(d => {
+      try {
+        const p = typeof d.file_url === 'string' && d.file_url.startsWith('{') ? JSON.parse(d.file_url) : {};
+        return p.actor_key === actorKey;
+      } catch {
+        return false;
+      }
+    });
+
+    if (existingDoc) {
+      await supabase
+        .from('employee_documents')
+        .update({ file_url: JSON.stringify(docPayload), uploaded_at: now })
+        .eq('id', existingDoc.id);
+    } else {
+      await supabase.from('employee_documents').insert([
+        {
+          employee_id: anchorEmpId,
+          document_type: 'notification_preferences',
+          file_name: `TOSBS_Notif_Prefs_${actorKey}.json`,
+          file_url: JSON.stringify(docPayload),
+          uploaded_at: now
+        }
+      ]);
+    }
+  };
+
+  const handleNavigateFromNotification = async (rawNotif) => {
+    const actor = leadUser || hrUser || activeEmployee;
+    const access = validateNotificationTargetAccess(rawNotif, actor, {
+      tasks: activeEmployee ? employeeTasks : performanceTasks,
+      monthlyReports
+    });
+    if (!access.allowed) {
+      alert(access.reason || 'You do not have permission to access this item.');
+      return;
+    }
+
+    setIsNotificationCenterOpen(false);
+
+    if (access.targetType === 'monthly_report') {
+      if (hrUser && !leadUser) {
+        setHrActiveTab('monthly-reports');
+      }
+      if (access.report) {
+        handleOpenMonthlyReportModal(access.report, false);
+      } else if (activeEmployee) {
+        setAttendanceTab('performance');
+      }
+      return;
+    }
+
+    if (activeEmployee && !leadUser && !hrUser) {
+      setAttendanceTab('performance');
+      if (access.task) {
+        if (access.task.status === 'rework_required') {
+          setSelectedPerformanceTask(access.task);
+          setTaskModalMode('submit');
+          setIsTaskModalOpen(true);
+        } else if (access.task.status === 'waiting_client_docs') {
+          setSelectedDelayTask(access.task);
+          setIsClientDelayModalOpen(true);
+        } else if (access.task.scorecard) {
+          setSelectedPerformanceTask(access.task);
+          setScorecardModalMode('view');
+          setIsScorecardModalOpen(true);
+        }
+      }
+      return;
+    }
+
+    if (hrUser && !leadUser) {
+      setCurrentView('performance-dashboard');
+      setLeadUser(hrUser);
+    }
+
+    if (access.task) {
+      if (REVIEWABLE_STATUSES.includes(access.task.status)) {
+        setSelectedReviewTask(access.task);
+        setReviewModalInitialTab('review');
+        setIsReviewModalOpen(true);
+      } else if (access.task.status === 'waiting_client_docs') {
+        setSelectedDelayTask(access.task);
+        setIsClientDelayModalOpen(true);
+      } else {
+        setSelectedPerformanceTask(access.task);
+        setTaskModalMode('edit');
+        setIsTaskModalOpen(true);
+      }
+    }
+  };
 
   const validateInviteToken = async (tokenInput) => {
     if (!tokenInput) return;
@@ -4179,26 +4480,50 @@ const loadReimbursements = async (empId) => {
     setEmployeeTasks(prev => prev.map(t => t.id === taskItem.id ? updated : t));
     setSelectedReviewTask(updated);
 
-    // Notify employee of review outcome
+    // Notify employee of review outcome (Phase 5 deduplicated + compliance/task routing)
     if (updated.employee_id) {
       try {
+        const isComp = Boolean(updated.is_compliance || updated.compliance);
+        const revNum = updated.review?.revision_count || 0;
+        const subNum = updated.review?.submission_count || 1;
         if (decision === 'approved') {
-          await supabase.from('notifications').insert({
-            employee_id: updated.employee_id,
-            title: `✅ Deliverable Approved — ${updated.title}`,
-            message: `Your deliverable was reviewed and approved by ${reviewerName}. Status is now Completed and eligible for Scorecard evaluation.`,
-            is_announcement: false,
-            created_at: now
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: updated.employee_id,
+              title: isComp ? `✅ Compliance Approved — ${updated.title}` : `✅ Deliverable Approved — ${updated.title}`,
+              message: `Your deliverable was reviewed and approved by ${reviewerName}. Status is now Completed and eligible for Scorecard evaluation.`,
+              category: isComp ? 'compliance' : 'tasks',
+              event_type: isComp ? NOTIFICATION_EVENTS.COMPLIANCE_APPROVED : NOTIFICATION_EVENTS.TASK_APPROVED,
+              dedupe_key: `approve_${updated.id}_sub${subNum}`,
+              target_type: isComp ? 'compliance' : 'task',
+              target_id: updated.id,
+              target_lead: reviewerName,
+              recipient_scope: 'employee',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         } else {
           const chkCount = Array.isArray(correctionChecklist) ? correctionChecklist.length : 0;
-          await supabase.from('notifications').insert({
-            employee_id: updated.employee_id,
-            title: `↩️ Rework Requested — ${updated.title}`,
-            message: `Lead ${reviewerName} requested revisions: ${comments}${chkCount > 0 ? ` (${chkCount} checklist item(s))` : ''}. Please review instructions and resubmit.`,
-            is_announcement: false,
-            created_at: now
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: updated.employee_id,
+              title: `↩️ Rework Requested — ${updated.title}`,
+              message: `Lead ${reviewerName} requested revisions: ${comments}${chkCount > 0 ? ` (${chkCount} checklist item(s))` : ''}. Please review instructions and resubmit.`,
+              category: isComp ? 'compliance' : 'tasks',
+              event_type: NOTIFICATION_EVENTS.REWORK_REQUESTED,
+              dedupe_key: `rework_${updated.id}_rev${revNum}`,
+              target_type: isComp ? 'compliance' : 'task',
+              target_id: updated.id,
+              target_lead: reviewerName,
+              recipient_scope: 'employee',
+              is_critical: true,
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         }
       } catch (ne) {
         console.error('Failed to send review decision notification:', ne);
@@ -4260,13 +4585,23 @@ const loadReimbursements = async (empId) => {
     setSelectedReviewTask(updated);
 
     try {
-      await supabase.from('notifications').insert({
-        employee_id: null,
-        title: `👤 Reviewer Assigned — ${updated.title}`,
-        message: `${actor?.name || 'Lead'} assigned "${updated.title}" (${updated.employee_name}) to ${newReviewer} for Lead Review. <!--LEAD_ONLY:${newReviewer}-->`,
-        is_announcement: false,
-        created_at: now
-      });
+      await dispatchNotification(
+        supabase,
+        {
+          employee_id: null,
+          title: `👤 Reviewer Assigned — ${updated.title}`,
+          message: `${actor?.name || 'Lead'} assigned "${updated.title}" (${updated.employee_name}) to ${newReviewer} for Lead Review.`,
+          category: updated.is_compliance ? 'compliance' : 'tasks',
+          event_type: NOTIFICATION_EVENTS.TASK_REASSIGNED,
+          dedupe_key: `rev_reassign_${updated.id}_${newReviewer}_${now.slice(0, 16)}`,
+          target_type: updated.is_compliance ? 'compliance' : 'task',
+          target_id: updated.id,
+          target_lead: newReviewer,
+          recipient_scope: 'lead',
+          created_at: now
+        },
+        { existingNotifications: allSystemNotifications }
+      );
     } catch (ne) {
       console.error('Failed to notify reassigned reviewer:', ne);
     }
@@ -4301,25 +4636,70 @@ const loadReimbursements = async (empId) => {
       setEmployeeTasks(prev => prev.map(t => t.id === updated.id ? updated : t));
       setSelectedDelayTask(updated);
 
-      // Broadcast notification to assigned admin or HR
+      // Phase 5: Notify on Waiting for Client Docs, Follow-up Recorded, and Docs Received & Resumed
       const isReport = meta.action === 'report' || meta.type === 'delay_reported';
       const isResolve = meta.action === 'resolve' || meta.type === 'delay_resolved';
+      const isFollowup = meta.type === 'followup_added';
+      const targetLead = updated.review?.current_reviewer || updated.compliance?.reviewing_lead || updated.assigned_by || 'Lead';
+      const targetType = updated.is_compliance || updated.compliance ? 'compliance' : 'task';
       try {
         if (isReport) {
           const desc = meta.description || meta.delayRecord?.description || 'Missing client records';
-          await supabase.from('notifications').insert({
-            employee_id: null,
-            title: `⏳ Client Delay Reported — ${updated.employee_name || 'Employee'}`,
-            message: `Task "${updated.title}" assigned by ${updated.assigned_by || 'Admin'} is paused waiting for client documents: ${desc}. <!--LEAD_ONLY:${updated.assigned_by || 'Lead'}-->`,
-            is_announcement: false
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: null,
+              title: `⏳ Waiting for Client Docs — ${updated.title}`,
+              message: `Task "${updated.title}" (${updated.employee_name || 'Employee'}) is paused waiting for client documents: ${desc}.`,
+              category: 'tasks',
+              event_type: NOTIFICATION_EVENTS.CLIENT_DELAY_REPORTED,
+              dedupe_key: `cdelay_rep_${updated.id}_${now.slice(0, 16)}`,
+              target_type: targetType,
+              target_id: updated.id,
+              target_lead: targetLead,
+              recipient_scope: 'lead',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
+        } else if (isFollowup) {
+          const method = meta.newFollowup?.method || 'Follow-up';
+          const isActorManager = Boolean(leadUser || hrUser);
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: isActorManager ? updated.employee_id : null,
+              title: `📞 Client Follow-Up Logged — ${updated.title}`,
+              message: `${meta.loggerName || 'Team Member'} logged a ${method} client follow-up for "${updated.title}".`,
+              category: 'tasks',
+              event_type: NOTIFICATION_EVENTS.CLIENT_FOLLOWUP_RECORDED,
+              dedupe_key: `cdelay_fu_${updated.id}_${meta.newFollowup?.id || now.slice(0, 16)}`,
+              target_type: targetType,
+              target_id: updated.id,
+              target_lead: targetLead,
+              recipient_scope: isActorManager ? 'employee' : 'lead',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         } else if (isResolve) {
-          await supabase.from('notifications').insert({
-            employee_id: null,
-            title: `✓ Client Delay Resolved — ${updated.employee_name || 'Employee'}`,
-            message: `Client documents received for task "${updated.title}". Task has resumed to In Progress. <!--LEAD_ONLY:${updated.assigned_by || 'Lead'}-->`,
-            is_announcement: false
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: null,
+              title: `✓ Client Docs Received & Task Resumed — ${updated.title}`,
+              message: `Client documents received for task "${updated.title}" (${updated.employee_name || 'Employee'}). Task has resumed to In Progress.`,
+              category: 'tasks',
+              event_type: NOTIFICATION_EVENTS.CLIENT_DOCS_RECEIVED,
+              dedupe_key: `cdelay_res_${updated.id}_${now.slice(0, 16)}`,
+              target_type: targetType,
+              target_id: updated.id,
+              target_lead: targetLead,
+              recipient_scope: 'lead',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         }
       } catch (notifErr) {
         console.error('Failed to dispatch client delay notification:', notifErr);
@@ -4473,6 +4853,32 @@ const loadReimbursements = async (empId) => {
       }
       return [saved, ...prev];
     });
+
+    // Notify assigned Lead / HR Admin only when a Draft report is generated (never expose Drafts to Employee)
+    if (!existing && saved.status === 'draft') {
+      try {
+        await dispatchNotification(
+          supabase,
+          {
+            employee_id: null,
+            title: `📊 Monthly Draft Report Generated — ${saved.employee_name} (${saved.month_label})`,
+            message: `Draft performance report card for ${saved.employee_name} (${saved.month_label}) generated (${saved.generation_mode}). Review & add lead feedback before finalizing.`,
+            category: 'reports',
+            event_type: NOTIFICATION_EVENTS.MONTHLY_REPORT_GENERATED,
+            dedupe_key: `mr_gen_${saved.report_id}`,
+            target_type: 'monthly_report',
+            target_id: saved.report_id,
+            target_lead: saved.reporting_lead || actor?.name || 'Lead',
+            recipient_scope: 'lead',
+            created_at: new Date().toISOString()
+          },
+          { existingNotifications: allSystemNotifications }
+        );
+      } catch (ne) {
+        console.error('Failed to notify lead of draft monthly report:', ne);
+      }
+    }
+
     return saved;
   };
 
@@ -4565,6 +4971,29 @@ const loadReimbursements = async (empId) => {
     const saved = await upsertMonthlyReportDoc(updated);
     setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
     setSelectedMonthlyReport(prev => (prev?.report_id === saved.report_id ? saved : prev));
+
+    // Notify reporting lead / HR admin when Lead Feedback is added on draft report
+    try {
+      await dispatchNotification(
+        supabase,
+        {
+          employee_id: null,
+          title: `📝 Lead Feedback Added — ${saved.employee_name} (${saved.month_label})`,
+          message: `${actor?.name || 'Lead'} updated feedback and recommendations on ${saved.employee_name}'s ${saved.month_label} report card.`,
+          category: 'reports',
+          event_type: NOTIFICATION_EVENTS.MONTHLY_REPORT_FEEDBACK_ADDED,
+          dedupe_key: `mr_fb_${saved.report_id}_${now.slice(0, 16)}`,
+          target_type: 'monthly_report',
+          target_id: saved.report_id,
+          target_lead: saved.reporting_lead || actor?.name || 'Lead',
+          recipient_scope: 'lead',
+          created_at: now
+        },
+        { existingNotifications: allSystemNotifications }
+      );
+    } catch (ne) {
+      console.error('Failed to notify lead feedback addition:', ne);
+    }
   };
 
   const handleRecalculateMonthlyDraft = async (report, feedbackFields) => {
@@ -4656,13 +5085,23 @@ const loadReimbursements = async (empId) => {
 
     // Notify employee that their Monthly Performance Report Card has been finalized
     try {
-      await supabase.from('notifications').insert({
-        employee_id: saved.employee_id,
-        title: `📊 Monthly Performance Report Published — ${saved.month_label}`,
-        message: `Your Monthly Performance Report Card for ${saved.month_label} has been finalized by ${saved.finalized_by}. Open My Tasks & Deliverables to view or download PDF.`,
-        is_announcement: false,
-        created_at: now
-      });
+      await dispatchNotification(
+        supabase,
+        {
+          employee_id: saved.employee_id,
+          title: `📊 Monthly Performance Report Published — ${saved.month_label}`,
+          message: `Your Monthly Performance Report Card for ${saved.month_label} has been finalized by ${saved.finalized_by}. Open to inspect or download PDF.`,
+          category: 'reports',
+          event_type: NOTIFICATION_EVENTS.MONTHLY_REPORT_FINALIZED,
+          dedupe_key: `mr_pub_${saved.report_id}`,
+          target_type: 'monthly_report',
+          target_id: saved.report_id,
+          target_lead: saved.reporting_lead || saved.finalized_by || 'Lead',
+          recipient_scope: 'employee',
+          created_at: now
+        },
+        { existingNotifications: allSystemNotifications }
+      );
     } catch (ne) {
       console.error('Failed to notify employee of finalized monthly report:', ne);
     }
@@ -4850,13 +5289,23 @@ const loadReimbursements = async (empId) => {
       // Notify assigned employee (if enabled)
       if (complianceConfig?.reminder_settings?.notify_on_assignment !== false) {
         try {
-          await supabase.from('notifications').insert({
-            employee_id: payload.assigned_employee_id,
-            title: `📌 New Compliance Task Assigned — ${payload.client_name}`,
-            message: `"${payload.compliance_name}" (${payload.category}${payload.subcategory ? ' / ' + payload.subcategory : ''}). Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.`,
-            is_announcement: false,
-            created_at: now
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: payload.assigned_employee_id,
+              title: `📌 New Compliance Task Assigned — ${payload.compliance_name}`,
+              message: `"${payload.compliance_name}" (${payload.category}${payload.subcategory ? ' / ' + payload.subcategory : ''}). Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.`,
+              category: 'compliance',
+              event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
+              dedupe_key: `comp_assign_${newTaskId}`,
+              target_type: 'compliance',
+              target_id: newTaskId,
+              target_lead: payload.reviewing_lead || 'Lead',
+              recipient_scope: 'employee',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         } catch (ne) {
           console.error('Failed to notify employee of new compliance task:', ne);
         }
@@ -4918,13 +5367,23 @@ const loadReimbursements = async (empId) => {
         complianceConfig?.reminder_settings?.notify_on_deadline_change !== false
       ) {
         try {
-          await supabase.from('notifications').insert({
-            employee_id: existingTask.employee_id,
-            title: `📅 Compliance Deadline Updated — ${payload.client_name}`,
-            message: `Calendar deadline updated for "${payload.compliance_name}". Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.${payload.change_reason ? ` Reason: ${payload.change_reason}` : ''}`,
-            is_announcement: false,
-            created_at: now
-          });
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: existingTask.employee_id,
+              title: `📅 Compliance Deadline Updated — ${payload.compliance_name}`,
+              message: `Calendar deadline updated for "${payload.compliance_name}". Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.${payload.change_reason ? ` Reason: ${payload.change_reason}` : ''}`,
+              category: 'compliance',
+              event_type: NOTIFICATION_EVENTS.COMPLIANCE_DEADLINE_MODIFIED,
+              dedupe_key: `comp_dl_${existingTask.id}_${now.slice(0, 16)}`,
+              target_type: 'compliance',
+              target_id: existingTask.id,
+              target_lead: payload.reviewing_lead || 'Lead',
+              recipient_scope: 'employee',
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
         } catch (ne) {
           console.error('Failed to notify employee of deadline change:', ne);
         }
@@ -5085,104 +5544,96 @@ const loadReimbursements = async (empId) => {
     try {
       const merged = mergeCalendarAndTasks(complianceEntries, performanceTasks);
       const todayStr = getTodayISTString();
-      const reminders = evaluateComplianceReminders(merged, complianceConfig?.reminder_settings, todayStr);
-      const reviewReminders = evaluateReviewSlaReminders(
+      const allReminders = evaluateAllScheduledReminders({
+        mergedCompliance: merged,
         performanceTasks,
-        complianceConfig?.reminder_settings?.review_sla_hours
-      );
+        reminderSettings: complianceConfig?.reminder_settings,
+        todayStr,
+        existingNotifications: allSystemNotifications
+      });
 
-      if (reminders.length === 0 && reviewReminders.length === 0) {
-        if (!silent) alert('All compliance & pending review reminders are up to date (no new alerts due).');
+      if (allReminders.length === 0) {
+        if (!silent) alert('All task, compliance, review SLA & rework reminders are up to date (no new alerts due).');
         return;
       }
 
       const now = new Date().toISOString();
       let sentCount = 0;
 
-      for (const rem of reminders) {
+      for (const rem of allReminders) {
         try {
-          await supabase.from('notifications').insert({
-            employee_id: rem.employee_id,
-            title: rem.title,
-            message: rem.message,
-            is_announcement: false,
-            created_at: now
-          });
+          const res = await dispatchNotification(
+            supabase,
+            {
+              employee_id: rem.employee_id ?? null,
+              title: rem.title,
+              message: rem.message,
+              category: rem.category || 'tasks',
+              event_type: rem.event_type,
+              dedupe_key: rem.key,
+              target_type: rem.target_type || 'task',
+              target_id: rem.target_id || rem.task?.id || null,
+              target_lead: rem.target_lead || 'Lead',
+              recipient_scope: rem.recipient_scope || 'auto',
+              is_critical: Boolean(rem.is_critical),
+              created_at: now
+            },
+            { existingNotifications: allSystemNotifications }
+          );
 
-          // Update deduplication reminder_log on task so it will not repeat indefinitely
+          if (!res?.inserted) continue;
+
+          // Record dedupe key on task document so reminders will not repeat indefinitely
           const t = rem.task;
-          const prevLog = t.compliance?.reminder_log || { sent_keys: [], overdue_count: 0, last_overdue_date: null };
-          const updatedLog = {
-            sent_keys: [...(prevLog.sent_keys || []), rem.key],
-            overdue_count: rem.kind === 'overdue' ? (rem.overdueNum || Number(prevLog.overdue_count || 0) + 1) : (prevLog.overdue_count || 0),
-            last_overdue_date: rem.kind === 'overdue' ? todayStr : prevLog.last_overdue_date
-          };
-          const updatedTask = {
-            ...t,
-            compliance: {
-              ...(t.compliance || {}),
-              reminder_log: updatedLog
+          if (t && t.doc_id) {
+            let updatedTask = t;
+            if (rem.category === 'compliance' && ['internal_upcoming', 'statutory_upcoming', 'overdue'].includes(rem.kind)) {
+              const prevLog = t.compliance?.reminder_log || { sent_keys: [], overdue_count: 0, last_overdue_date: null };
+              updatedTask = {
+                ...t,
+                compliance: {
+                  ...(t.compliance || {}),
+                  reminder_log: {
+                    sent_keys: [...(prevLog.sent_keys || []), rem.key],
+                    overdue_count: rem.kind === 'overdue' ? (rem.overdueNum || Number(prevLog.overdue_count || 0) + 1) : (prevLog.overdue_count || 0),
+                    last_overdue_date: rem.kind === 'overdue' ? todayStr : prevLog.last_overdue_date
+                  }
+                }
+              };
+            } else if (['review_sla_pending', 'rework_resubmission_pending'].includes(rem.event_type)) {
+              const prevReview = normalizeTaskReview(t);
+              const prevKeys = prevReview.sla_reminder_log?.sent_keys || [];
+              updatedTask = {
+                ...t,
+                review: {
+                  ...prevReview,
+                  sla_reminder_log: {
+                    sent_keys: [...prevKeys, rem.key]
+                  }
+                }
+              };
             }
-          };
 
-          if (t.doc_id) {
-            await supabase
-              .from('employee_documents')
-              .update({
-                file_url: JSON.stringify(updatedTask),
-                uploaded_at: now
-              })
-              .eq('id', t.doc_id);
+            if (updatedTask !== t) {
+              await supabase
+                .from('employee_documents')
+                .update({
+                  file_url: JSON.stringify(updatedTask),
+                  uploaded_at: now
+                })
+                .eq('id', t.doc_id);
+            }
           }
 
           sentCount += 1;
         } catch (err) {
-          console.error('Error dispatching reminder:', err);
+          console.error('Error dispatching Phase 5 reminder:', err);
         }
       }
 
-      for (const rRem of reviewReminders) {
-        try {
-          await supabase.from('notifications').insert({
-            employee_id: rRem.employee_id ?? null,
-            title: rRem.title,
-            message: rRem.message,
-            is_announcement: false,
-            created_at: now
-          });
-
-          const t = rRem.task;
-          const prevReview = normalizeTaskReview(t);
-          const prevKeys = prevReview.sla_reminder_log?.sent_keys || [];
-          const updatedTask = {
-            ...t,
-            review: {
-              ...prevReview,
-              sla_reminder_log: {
-                sent_keys: [...prevKeys, rRem.key]
-              }
-            }
-          };
-
-          if (t.doc_id) {
-            await supabase
-              .from('employee_documents')
-              .update({
-                file_url: JSON.stringify(updatedTask),
-                uploaded_at: now
-              })
-              .eq('id', t.doc_id);
-          }
-
-          sentCount += 1;
-        } catch (err) {
-          console.error('Error dispatching review SLA reminder:', err);
-        }
-      }
-
-      await Promise.all([loadPerformanceData(), loadComplianceData()]);
+      await Promise.all([loadPerformanceData(), loadComplianceData(), loadPhase5NotificationsAndPrefs()]);
       if (!silent) {
-        alert(`Dispatched ${sentCount} compliance & pending review reminder notification(s).`);
+        alert(`Dispatched ${sentCount} reminder notification(s) cleanly without duplicates.`);
       }
     } catch (err) {
       console.error('Reminder check failed:', err);
@@ -6203,6 +6654,8 @@ const loadReimbursements = async (empId) => {
           mergedComplianceItems={mergeCalendarAndTasks(complianceEntries, performanceTasks)}
           complianceConfig={complianceConfig}
           leadNotifications={leadNotifications}
+          unreadNotificationCount={getUnreadCountForActor(leadUser)}
+          onOpenNotificationCenter={() => setIsNotificationCenterOpen(true)}
           onOpenTaskModal={(task, mode) => {
             setSelectedPerformanceTask(task);
             setTaskModalMode(mode);
@@ -6316,6 +6769,13 @@ const loadReimbursements = async (empId) => {
               >
                 <BarChart2 size={18} /><span>Monthly Reports</span>
               </button>
+              <button
+                onClick={() => { setHrActiveTab('workload-radar'); loadPerformanceData(); loadComplianceData(); }}
+                className={hrActiveTab === 'workload-radar' ? 'sidebar-btn sidebar-btn-active' : 'sidebar-btn'}
+                style={hrActiveTab === 'workload-radar' ? sidebarLinkActiveStyle : sidebarLinkStyle}
+              >
+                <Activity size={18} /><span>Workload Radar</span>
+              </button>
             </nav>
             <div style={sidebarUserStyle}>
               <div className="avatar-circle" style={{ width: '32px', height: '32px', fontSize: '0.8rem', fontWeight: 700 }}>
@@ -6332,7 +6792,7 @@ const loadReimbursements = async (empId) => {
           </div>
 
           <div className="main-content">
-            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem' }}>
+            <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem', gap: '1rem', flexWrap: 'wrap' }}>
               <div>
                 <h1 style={{ fontSize: '2rem', fontWeight: 800 }}>
                   {hrActiveTab === 'analytics' ? 'HR Dashboard' 
@@ -6348,6 +6808,7 @@ const loadReimbursements = async (empId) => {
                     : hrActiveTab === 'notes' ? 'Confidential HR Notes' 
                     : hrActiveTab === 'announcements' ? 'Company Announcements'
                     : hrActiveTab === 'monthly-reports' ? 'Monthly Performance Report Cards'
+                    : hrActiveTab === 'workload-radar' ? 'Firm-Wide Workload & Compliance Radar'
                     : 'Employee Profiles'}
                 </h1>
                 <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', marginTop: '0.25rem' }}>
@@ -6364,9 +6825,30 @@ const loadReimbursements = async (empId) => {
                     : hrActiveTab === 'notes' ? 'Internal confidential HR memos, employee notes, and policy logs.'
                     : hrActiveTab === 'announcements' ? 'Broadcast notices, events, and company-wide updates to employee portals.'
                     : hrActiveTab === 'monthly-reports' ? 'Firm-wide monthly employee performance report cards, review analytics, and PDF snapshots.'
+                    : hrActiveTab === 'workload-radar' ? 'Monitor active firm-wide workload capacity, overdue escalations, compliance filings, and lead/category balance.'
                     : 'Manage registrations and monitor your global human capital pipelines.'}
                 </p>
               </div>
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                {(() => {
+                  const hrUnread = getUnreadCountForActor(hrUser);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setIsNotificationCenterOpen(true)}
+                      className="btn btn-secondary"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', borderColor: hrUnread > 0 ? '#f59e0b' : undefined }}
+                    >
+                      <Bell size={16} color={hrUnread > 0 ? '#d97706' : undefined} />
+                      <span>Notifications</span>
+                      {hrUnread > 0 && (
+                        <span style={{ padding: '1px 7px', borderRadius: '10px', fontSize: '0.72rem', fontWeight: 800, backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}>
+                          {hrUnread}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
               {hrActiveTab === 'employees' && (
                 <div style={{ display: 'flex', gap: '0.75rem' }}>
                   <button onClick={exportEmployeeMasterSheet} className="btn btn-secondary"><FileText size={16} /> Master Sheet</button>
@@ -6394,6 +6876,7 @@ const loadReimbursements = async (empId) => {
                   </button>
                 </div>
               )}
+              </div>
             </header>
 
             {hrActiveTab === 'analytics' && (
@@ -9540,6 +10023,27 @@ const loadReimbursements = async (empId) => {
               />
             )}
 
+            {hrActiveTab === 'workload-radar' && (
+              <WorkloadRadarView
+                leadUser={hrUser}
+                isHrFirmWide={true}
+                employees={employees}
+                performanceTasks={performanceTasks}
+                mergedComplianceItems={mergeCalendarAndTasks(complianceEntries, performanceTasks)}
+                onAssignTaskForEmployee={(empWorkload) => {
+                  setSelectedPerformanceTask({
+                    employee_id: empWorkload.employee_id,
+                    employee_name: empWorkload.employee_name,
+                    employee_code: empWorkload.employee_code,
+                    employee_position: empWorkload.position,
+                    assigned_by: hrUser?.name || 'HR Admin'
+                  });
+                  setTaskModalMode('create');
+                  setIsTaskModalOpen(true);
+                }}
+              />
+            )}
+
           </div>
         </div>
       )}
@@ -10192,12 +10696,32 @@ const loadReimbursements = async (empId) => {
                 <h1 style={{ fontSize: '1.8rem', fontWeight: 800 }}>My Dashboard</h1>
                 <p style={{ color: 'var(--color-text-secondary)', fontSize: '0.9rem', marginTop: '0.25rem' }}>Track your onboarding progress and submitted details</p>
               </div>
-              <div style={{ position: 'relative' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', position: 'relative' }}>
+                {(() => {
+                  const empUnread = getUnreadCountForActor(activeEmployee);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setIsNotificationCenterOpen(true)}
+                      className="btn btn-secondary"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '0.45rem 0.85rem', fontSize: '0.8rem', borderColor: empUnread > 0 ? '#f59e0b' : undefined }}
+                      title="Open Notification Centre"
+                    >
+                      <Bell size={15} color={empUnread > 0 ? '#d97706' : undefined} />
+                      <span>Notifications</span>
+                      {empUnread > 0 && (
+                        <span style={{ padding: '1px 7px', borderRadius: '10px', fontSize: '0.7rem', fontWeight: 800, backgroundColor: '#fef2f2', color: '#dc2626', border: '1px solid #fecaca' }}>
+                          {empUnread}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
                 <button
                   onClick={() => setShowNotifications(!showNotifications)}
                   className={(celebrations.length > 0 || notifications.length > 0 || wishesReceived.length > 0) ? 'notif-bell-active' : ''}
                   style={{ ...logoutButtonStyle, position: 'relative', color: 'var(--color-text-primary)', backgroundColor: 'var(--bg-tertiary)', padding: '0.6rem' }}
-                  title="Notifications"
+                  title="Celebrations & Announcements"
                 >
                   <Bell size={20} />
                   {(celebrations.length > 0 || notifications.length > 0 || wishesReceived.length > 0) && (
@@ -10206,8 +10730,17 @@ const loadReimbursements = async (empId) => {
                 </button>
                 {showNotifications && (
                   <div style={notifPanelStyle}>
-                    <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                      <Bell size={16} color="var(--color-orange)" /><h4 style={{ margin: 0, fontSize: '0.95rem' }}>Notifications</h4>
+                    <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <Bell size={16} color="var(--color-orange)" /><h4 style={{ margin: 0, fontSize: '0.95rem' }}>Celebrations & Alerts</h4>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { setShowNotifications(false); setIsNotificationCenterOpen(true); }}
+                        style={{ padding: '3px 8px', fontSize: '0.72rem', fontWeight: 700, borderRadius: '6px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', cursor: 'pointer' }}
+                      >
+                        Notification Centre
+                      </button>
                     </div>
                     <div style={{ maxHeight: '420px', overflowY: 'auto', padding: '0.75rem' }}>
                       {festivalsToday.map((f, i) => (
@@ -12768,10 +13301,13 @@ const loadReimbursements = async (empId) => {
           mode={taskModalMode}
           task={selectedPerformanceTask}
           employees={employees}
+          performanceTasks={performanceTasks}
+          existingNotifications={allSystemNotifications}
           currentUser={leadUser || hrUser || activeEmployee}
           onTaskSaved={(savedTask) => {
             loadPerformanceData();
             if (leadUser || hrUser) loadComplianceData();
+            loadPhase5NotificationsAndPrefs();
             if (activeEmployee) {
               loadEmployeePerformanceData(activeEmployee.id);
             }
@@ -12824,6 +13360,7 @@ const loadReimbursements = async (empId) => {
           entry={selectedComplianceEntry}
           defaultDate={calendarDefaultDate}
           employees={employees}
+          performanceTasks={performanceTasks}
           categories={complianceConfig?.categories || DEFAULT_COMPLIANCE_CATEGORIES}
           currentUser={leadUser || hrUser}
           onSaveComplianceEntry={handleSaveComplianceEntry}
@@ -12878,6 +13415,24 @@ const loadReimbursements = async (empId) => {
           onRecalculateDraft={handleRecalculateMonthlyDraft}
           onFinalizeReport={handleFinalizeMonthlyReport}
           onAcknowledgeReport={handleAcknowledgeMonthlyReport}
+        />
+      )}
+
+      {/* CENTRALIZED IN-APP NOTIFICATION CENTRE (PHASE 5) */}
+      {isNotificationCenterOpen && (leadUser || hrUser || activeEmployee) && (
+        <NotificationCenterModal
+          isOpen={isNotificationCenterOpen}
+          onClose={() => setIsNotificationCenterOpen(false)}
+          currentUser={leadUser || hrUser || activeEmployee}
+          notifications={allSystemNotifications}
+          performanceTasks={activeEmployee && !leadUser && !hrUser ? employeeTasks : performanceTasks}
+          readMap={notificationReadMap}
+          notificationPrefs={notificationPrefs}
+          onMarkAsRead={handleMarkNotificationRead}
+          onMarkAllAsRead={handleMarkAllNotificationsRead}
+          onNavigateNotification={handleNavigateFromNotification}
+          onSavePreferences={handleSaveNotificationPrefs}
+          onRunReminderCheck={leadUser || hrUser ? () => handleRunComplianceReminderCheck({ silent: false }) : null}
         />
       )}
     </div>

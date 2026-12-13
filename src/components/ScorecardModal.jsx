@@ -3,6 +3,7 @@ import { X, Award, Printer, CheckCircle, Edit3, Star, AlertCircle, TrendingUp, U
 import ScorecardDocument from './ScorecardDocument';
 import supabase from '../lib/supabaseClient';
 import { computeTaskReviewMetrics, canReviewTask } from '../utils/reviewHelpers';
+import { NOTIFICATION_EVENTS, dispatchNotification } from '../utils/notificationHelpers';
 
 export const ScorecardModal = ({
   isOpen,
@@ -177,11 +178,17 @@ export const ScorecardModal = ({
 
       if (task.is_compliance || task.compliance) {
         try {
-          await supabase.from('notifications').insert({
+          await dispatchNotification(supabase, {
             employee_id: task.employee_id,
-            title: `✅ Compliance Task Approved — ${task.compliance?.client_name || task.title}`,
-            message: `Your compliance deliverable "${task.title}" has been reviewed & approved (${gradeInfo.grade}, ${percentage}%) by ${scorecardPayload.evaluatorName}.`,
-            is_announcement: false,
+            title: `✅ Scorecard Issued (Compliance) — ${task.title}`,
+            message: `Your compliance deliverable "${task.title}" evaluated (${gradeInfo.grade}, ${percentage}%) by ${scorecardPayload.evaluatorName}.`,
+            category: 'compliance',
+            event_type: NOTIFICATION_EVENTS.COMPLIANCE_APPROVED,
+            dedupe_key: `sc_approve_${task.id}`,
+            target_type: 'compliance',
+            target_id: task.id,
+            target_lead: scorecardPayload.evaluatorName || 'Lead',
+            recipient_scope: 'employee',
             created_at: evaluationDate
           });
         } catch (notifErr) {

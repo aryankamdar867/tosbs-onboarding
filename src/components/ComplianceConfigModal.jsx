@@ -28,6 +28,9 @@ export const ComplianceConfigModal = ({
   const [internalDaysText, setInternalDaysText] = useState(() =>
     (config?.reminder_settings?.internal_days_before || DEFAULT_REMINDER_SETTINGS.internal_days_before).join(', ')
   );
+  const [taskDaysText, setTaskDaysText] = useState(() =>
+    (config?.reminder_settings?.task_days_before || DEFAULT_REMINDER_SETTINGS.task_days_before).join(', ')
+  );
   const [statutoryDaysText, setStatutoryDaysText] = useState(() =>
     (config?.reminder_settings?.statutory_days_before || DEFAULT_REMINDER_SETTINGS.statutory_days_before).join(', ')
   );
@@ -91,6 +94,7 @@ export const ComplianceConfigModal = ({
     setCategories(JSON.parse(JSON.stringify(DEFAULT_COMPLIANCE_CATEGORIES)));
     setReminderSettings({ ...DEFAULT_REMINDER_SETTINGS });
     setInternalDaysText(DEFAULT_REMINDER_SETTINGS.internal_days_before.join(', '));
+    setTaskDaysText(DEFAULT_REMINDER_SETTINGS.task_days_before.join(', '));
     setStatutoryDaysText(DEFAULT_REMINDER_SETTINGS.statutory_days_before.join(', '));
   };
 
@@ -107,17 +111,20 @@ export const ComplianceConfigModal = ({
     setSuccessMsg('');
 
     const parsedInternal = parseDaysList(internalDaysText);
+    const parsedTask = parseDaysList(taskDaysText);
     const parsedStatutory = parseDaysList(statutoryDaysText);
 
     const payload = {
       categories,
       reminder_settings: {
         ...reminderSettings,
+        task_days_before: parsedTask.length ? parsedTask : [3, 1],
         internal_days_before: parsedInternal.length ? parsedInternal : [7, 3, 1],
         statutory_days_before: parsedStatutory.length ? parsedStatutory : [15, 7, 3, 1],
         overdue_max_reminders: Math.max(0, Math.min(20, Number(reminderSettings.overdue_max_reminders ?? 3))),
         overdue_interval_days: Math.max(1, Math.min(30, Number(reminderSettings.overdue_interval_days ?? 3))),
-        review_sla_hours: Math.max(1, Math.min(720, Number(reminderSettings.review_sla_hours ?? 48)))
+        review_sla_hours: Math.max(1, Math.min(720, Number(reminderSettings.review_sla_hours ?? 48))),
+        rework_followup_hours: Math.max(1, Math.min(720, Number(reminderSettings.rework_followup_hours ?? 48)))
       },
       updated_at: new Date().toISOString()
     };
@@ -439,19 +446,50 @@ export const ComplianceConfigModal = ({
                 </div>
               </div>
 
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                    Pending Lead Review SLA Alert (Hours)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={reminderSettings.review_sla_hours ?? 48}
+                    onChange={(e) => setReminderSettings(prev => ({ ...prev, review_sla_hours: Number(e.target.value) }))}
+                    style={darkInputStyle}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Alert lead if submitted work awaits review longer than these hours</span>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                    Pending Resubmission Follow-up (Hours)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={720}
+                    value={reminderSettings.rework_followup_hours ?? 48}
+                    onChange={(e) => setReminderSettings(prev => ({ ...prev, rework_followup_hours: Number(e.target.value) }))}
+                    style={darkInputStyle}
+                  />
+                  <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Alert employee if returned rework remains unsubmitted beyond these hours</span>
+                </div>
+              </div>
+
               <div>
                 <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
-                  Pending Lead Review SLA Alert (Hours)
+                  Standard Task Due-Soon Reminder Days Before
                 </label>
                 <input
-                  type="number"
-                  min={1}
-                  max={720}
-                  value={reminderSettings.review_sla_hours ?? 48}
-                  onChange={(e) => setReminderSettings(prev => ({ ...prev, review_sla_hours: Number(e.target.value) }))}
+                  type="text"
+                  value={taskDaysText}
+                  onChange={(e) => setTaskDaysText(e.target.value)}
+                  placeholder="e.g. 3, 1"
                   style={darkInputStyle}
                 />
-                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Alert lead if submitted work awaits review longer than these hours</span>
+                <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Comma-separated days before non-compliance task internal due date</span>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', padding: '0.85rem 1rem', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>

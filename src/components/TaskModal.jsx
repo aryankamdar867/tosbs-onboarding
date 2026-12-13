@@ -7,6 +7,11 @@ import {
   normalizeTaskReview,
   buildEmployeeSubmissionPayload
 } from '../utils/reviewHelpers';
+import {
+  NOTIFICATION_EVENTS,
+  dispatchNotification
+} from '../utils/notificationHelpers';
+import WorkloadAssignmentBanner from './WorkloadAssignmentBanner';
 
 export const TaskModal = ({
   isOpen,
@@ -14,6 +19,8 @@ export const TaskModal = ({
   mode = 'create', // 'create' | 'edit' | 'submit'
   task = null,
   employees = [],
+  performanceTasks = [],
+  existingNotifications = [],
   currentUser = null,
   onTaskSaved = () => {}
 }) => {
@@ -161,6 +168,45 @@ export const TaskModal = ({
         }
       }
 
+      // Phase 5: Notify employee on new task assignment or reassignment (deduplicated)
+      if (!isEditMode && selectedEmpId) {
+        await dispatchNotification(
+          supabase,
+          {
+            employee_id: selectedEmpId,
+            title: `📌 New Task Assigned — ${taskPayload.title}`,
+            message: `You have been assigned "${taskPayload.title}" (${taskPayload.category}) by ${taskPayload.assigned_by}. Internal due date: ${taskPayload.due_date}.`,
+            category: taskPayload.is_compliance ? 'compliance' : 'tasks',
+            event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
+            dedupe_key: `assign_${taskId}_${selectedEmpId}`,
+            target_type: taskPayload.is_compliance ? 'compliance' : 'task',
+            target_id: taskId,
+            target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
+            recipient_scope: 'employee',
+            created_at: now
+          },
+          { existingNotifications }
+        );
+      } else if (isEditMode && task?.employee_id && task.employee_id !== selectedEmpId) {
+        await dispatchNotification(
+          supabase,
+          {
+            employee_id: selectedEmpId,
+            title: `🔄 Task Assigned to You — ${taskPayload.title}`,
+            message: `"${taskPayload.title}" was reassigned to you by ${currentUser?.name || taskPayload.assigned_by}. Due date: ${taskPayload.due_date}.`,
+            category: taskPayload.is_compliance ? 'compliance' : 'tasks',
+            event_type: NOTIFICATION_EVENTS.TASK_REASSIGNED,
+            dedupe_key: `reassign_${taskId}_${selectedEmpId}_${now.slice(0, 16)}`,
+            target_type: taskPayload.is_compliance ? 'compliance' : 'task',
+            target_id: taskId,
+            target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
+            recipient_scope: 'employee',
+            created_at: now
+          },
+          { existingNotifications }
+        );
+      }
+
       setSuccessMsg(isEditMode ? 'Task updated successfully!' : 'Task assigned to employee successfully!');
       onTaskSaved(taskPayload);
       setTimeout(() => {
@@ -218,17 +264,31 @@ export const TaskModal = ({
         const isResub = updatedTaskPayload.status === 'resubmitted';
         const isComp = Boolean(task?.is_compliance || task?.compliance);
         const subNum = updatedTaskPayload.review?.submission_count || 1;
-        await supabase.from('notifications').insert({
-          employee_id: null,
-          title: isResub
-            ? `🔄 Task Resubmitted (#${subNum}) — ${task.compliance?.client_name || task.title}`
-            : isComp
-            ? `📋 Compliance Task Submitted — ${task.compliance?.client_name || task.title}`
-            : `📋 Task Submitted for Review — ${task.title}`,
-          message: `${task.employee_name || 'Employee'} ${isResub ? 'corrected and resubmitted' : 'submitted'} "${task.title}" (Submission #${subNum}) for review by ${leadTarget}. <!--LEAD_ONLY:${leadTarget}-->`,
-          is_announcement: false,
-          created_at: now
-        });
+        await dispatchNotification(
+          supabase,
+          {
+            employee_id: null,
+            title: isResub
+              ? `🔄 Task Resubmitted (#${subNum}) — ${task.title}`
+              : isComp
+              ? `📋 Compliance Task Submitted — ${task.title}`
+              : `📋 Task Submitted for Review — ${task.title}`,
+            message: `${task.employee_name || 'Employee'} ${isResub ? 'corrected and resubmitted' : 'submitted'} "${task.title}" (Submission #${subNum}) for review by ${leadTarget}.`,
+            category: isComp ? 'compliance' : 'tasks',
+            event_type: isResub
+              ? NOTIFICATION_EVENTS.TASK_RESUBMITTED
+              : isComp
+              ? NOTIFICATION_EVENTS.COMPLIANCE_SUBMITTED
+              : NOTIFICATION_EVENTS.TASK_SUBMITTED,
+            dedupe_key: `submit_${updatedTaskPayload.id}_sub${subNum}`,
+            target_type: isComp ? 'compliance' : 'task',
+            target_id: updatedTaskPayload.id,
+            target_lead: leadTarget,
+            recipient_scope: 'lead',
+            created_at: now
+          },
+          { existingNotifications }
+        );
       } catch (notifErr) {
         console.error('Failed to insert submission notification:', notifErr);
       }
@@ -494,7 +554,7 @@ export const TaskModal = ({
             /* CREATE / EDIT MODE (FOR RUCHI / HR ADMIN) */
             <form onSubmit={handleSaveTask}>
               {/* Employee Selector */}
-              <div className="form-group" style={{ marginBottom: '1.1rem' }}>
+              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
                 <label className="form-label">Assign To Employee *</label>
                 <select
                   className="form-input"
@@ -509,6 +569,15 @@ export const TaskModal = ({
                   ))}
                 </select>
               </div>
+
+              {/* Phase 5: Live Workload Check & Overload Indicator before Assignment */}
+              <WorkloadAssignmentBanner
+                employeeId={selectedEmpId}
+                employees={employees}
+                performanceTasks={performanceTasks}
+                excludeTaskId={task?.id}
+                newEstimatedHours={estimatedHours}
+              />
 
               {/* Task Title */}
               <div className="form-group" style={{ marginBottom: '1.1rem' }}>
