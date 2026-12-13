@@ -1248,6 +1248,7 @@ function App() {
 
   const handleCreateEmployee = async (e) => {
     e.preventDefault();
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!newEmpName || !newEmpEmail) { alert('Please fill in Name and Email.'); return; }
     const generatedUuid = window.crypto.randomUUID().toLowerCase();
     const code = (newEmpShortCode.trim() || `TOSBS${Math.floor(10 + Math.random() * 90)}`).toUpperCase();
@@ -1288,6 +1289,7 @@ function App() {
 
   const handleDeleteEmployee = async (id, e) => {
     e.stopPropagation();
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (window.confirm('Are you sure you want to delete this employee onboarding profile?')) {
       try {
         const { error } = await supabase.from('profiles').delete().eq('id', id);
@@ -1327,6 +1329,7 @@ function App() {
   };
 
   const handlePhotoVerdict = async (id, verdict) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       await supabase.from('profiles').update({ photo_status: verdict }).eq('id', id);
       setSelectedEmp(prev => prev ? { ...prev, photo_status: verdict } : null);
@@ -1358,6 +1361,7 @@ function App() {
   };
 
   const handleSaveEmployeeEdits = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       const { error: err1 } = await supabase.from('profiles').update({ position: editEmpForm.position }).eq('id', selectedEmp.id);
       if (err1) {
@@ -1412,6 +1416,7 @@ function App() {
   };
 
   const handleApproveOnboarding = async (id) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       const { error } = await supabase.from('profiles').update({ status: 'approved' }).eq('id', id);
       if (error) {
@@ -2120,6 +2125,7 @@ function App() {
   };
 
   const handleAddHoliday = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     const fromDate = newHoliday.from_date;
     const toDate = newHoliday.to_date || newHoliday.from_date;
     const holidayName = newHoliday.name.trim();
@@ -2206,6 +2212,7 @@ function App() {
   };
 
   const handleSyncAllPaidHolidaysToAttendance = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     const paidHolidays = (holidays || []).filter(h => h.is_paid !== false && h.date);
     if (paidHolidays.length === 0) {
       alert('No paid holidays found to sync.');
@@ -2232,6 +2239,7 @@ function App() {
   };
 
   const handleDeleteHoliday = async (id, date) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!window.confirm(`Are you sure you want to delete the holiday for ${date}? Auto-marked "Holiday" attendance rows for this date will also be cleared.`)) return;
     try {
       let q = supabase.from('holidays').delete();
@@ -2298,6 +2306,7 @@ function App() {
   };
 
   const handleFinalizePayrollMonth = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     const hasExisting = payrollSnapshots && Object.keys(payrollSnapshots).length > 0;
     const confirmMsg = hasExisting
       ? `Warning: Finalized payroll snapshots already exist for ${salaryMonth}. Re-finalizing will overwrite existing snapshots for all employees. Do you wish to proceed?`
@@ -2343,6 +2352,7 @@ function App() {
   };
 
   const handleManualAttendance = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!manualAttendance.employeeId) { alert('Please select an employee.'); return; }
     try {
       const isPresent = manualAttendance.status === 'present';
@@ -3370,6 +3380,7 @@ function App() {
   };
 
   const handleLeaveVerdict = async (leave, verdict, hrNote = '') => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       const { error: appErr } = await supabase.from('leave_applications').update({
         status: verdict,
@@ -3699,6 +3710,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleReimbVerdict = async (reimb, verdict, hrNote = '') => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       const { error } = await supabase.from('reimbursements').update({
         status: verdict,
@@ -3878,6 +3890,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleApproveResignation = async (resignationId, employeeId, noticeDays, startDate, hrNote = '') => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     const days = (noticeDays !== undefined && noticeDays !== null && noticeDays !== '' && !isNaN(parseInt(noticeDays))) ? parseInt(noticeDays) : 30;
     const start = startDate || istDate();
     const startD = new Date(start);
@@ -3938,6 +3951,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleRejectResignation = async (resignationId, employeeId, hrNote = '') => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     try {
       const { error } = await supabase.from('resignations').update({
         status: 'rejected',
@@ -3966,6 +3980,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleDeactivateResignedEmployee = async (resignationId, employeeId) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!confirm('Are you sure you want to deactivate this employee account? They will no longer be able to log in or appear in attendance/salary sheets.')) return;
     try {
       await supabase.from('profiles').update({ status: 'resigned' }).eq('id', employeeId);
@@ -3992,6 +4007,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleToggleEmployeeActiveStatus = async (emp) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!emp) return;
     const currentlyDeactivated = isEmployeeDeactivated(emp);
     const nextStatus = currentlyDeactivated ? 'approved' : 'inactive';
@@ -4163,6 +4179,7 @@ const loadReimbursements = async (empId) => {
 
   const handleSaveHrNote = async (e) => {
     if (e) e.preventDefault();
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!noteForm.title.trim() || !noteForm.content.trim()) {
       alert('Please fill in both title and content for the note.');
       return;
@@ -4227,6 +4244,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleDeleteHrNote = async (noteId) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!window.confirm('Are you sure you want to delete this confidential HR note?')) return;
     try {
       const { error } = await supabase
@@ -4243,6 +4261,7 @@ const loadReimbursements = async (empId) => {
   };
 
   const handleTogglePinNote = async (note) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     const updatedPayload = {
       title: note.title,
       content: note.content,
@@ -5643,6 +5662,10 @@ const loadReimbursements = async (empId) => {
 
   const handleDeleteTask = async (taskItem, e) => {
     if (e) e.stopPropagation();
+    if (!leadUser && !hrUser) {
+      alert('Unauthorized: Only authorized Leads or HR Admin can delete tasks.');
+      return;
+    }
     if (!window.confirm(`Are you sure you want to delete task "${taskItem.title}"?`)) return;
 
     try {
@@ -6704,8 +6727,8 @@ const loadReimbursements = async (empId) => {
 
       {/* VIEW 3: HR DASHBOARD */}
       {currentView === 'hr-dashboard' && hrUser && (
-        <div style={{ display: 'flex', width: '100%' }}>
-          <div style={sidebarStyle}>
+        <div className="portal-shell" style={{ display: 'flex', width: '100%' }}>
+          <div className="portal-sidebar" style={sidebarStyle}>
             <div style={sidebarHeaderStyle}>
               <div style={{ backgroundColor: '#ffffff', padding: '6px 12px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center' }}>
                 <img src="/Capture.JPG" alt="TOSBS" style={{ height: '32px', objectFit: 'contain' }} />
@@ -6763,14 +6786,14 @@ const loadReimbursements = async (empId) => {
                 )}
               </button>
               <button
-                onClick={() => { setHrActiveTab('monthly-reports'); loadMonthlyReports(); loadPerformanceData(); }}
+                onClick={() => { setHrActiveTab('monthly-reports'); loadMonthlyReports(); if (performanceTasks.length === 0 && !performanceLoading) loadPerformanceData(); }}
                 className={hrActiveTab === 'monthly-reports' ? 'sidebar-btn sidebar-btn-active' : 'sidebar-btn'}
                 style={hrActiveTab === 'monthly-reports' ? sidebarLinkActiveStyle : sidebarLinkStyle}
               >
                 <BarChart2 size={18} /><span>Monthly Reports</span>
               </button>
               <button
-                onClick={() => { setHrActiveTab('workload-radar'); loadPerformanceData(); loadComplianceData(); }}
+                onClick={() => { setHrActiveTab('workload-radar'); if (performanceTasks.length === 0 && !performanceLoading) loadPerformanceData(); if (complianceEntries.length === 0) loadComplianceData(); }}
                 className={hrActiveTab === 'workload-radar' ? 'sidebar-btn sidebar-btn-active' : 'sidebar-btn'}
                 style={hrActiveTab === 'workload-radar' ? sidebarLinkActiveStyle : sidebarLinkStyle}
               >
@@ -10646,8 +10669,8 @@ const loadReimbursements = async (empId) => {
 
       {/* VIEW 7: EMPLOYEE DASHBOARD */}
       {currentView === 'employee-status' && activeEmployee && (
-        <div style={{ display: 'flex', width: '100%' }}>
-          <div style={sidebarStyle}>
+        <div className="portal-shell" style={{ display: 'flex', width: '100%' }}>
+          <div className="portal-sidebar" style={sidebarStyle}>
             <div style={sidebarHeaderStyle}>
               <div style={{ backgroundColor: '#ffffff', padding: '6px 12px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center' }}>
                 <img src="/Capture.JPG" alt="TOSBS" style={{ height: '32px', objectFit: 'contain' }} />

@@ -490,3 +490,77 @@ h1, h2, h3, h4, h5, h6 {
 .sidebar-nav::-webkit-scrollbar-thumb:hover {
   background: rgba(200, 146, 42, 0.45);
 }
+
+/* ============================================================================
+ * Responsive Tablet & Mobile Adaptation (Preserves Desktop Light Mode UI)
+ * ========================================================================= */
+@media (max-width: 1024px) {
+  .main-content {
+    padding: 1.5rem 1.25rem;
+  }
+
+  .portal-sidebar {
+    width: 220px !important;
+  }
+}
+
+@media (max-width: 768px) {
+  .app-container,
+  .portal-shell {
+    flex-direction: column !important;
+  }
+
+  .portal-sidebar {
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    position: relative !important;
+    border-right: none !important;
+    border-bottom: 1px solid rgba(200, 146, 42, 0.25);
+  }
+
+  .portal-sidebar .sidebar-nav {
+    display: flex !important;
+    flex-direction: row !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 0.4rem !important;
+    padding: 0.6rem 0.75rem !important;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .portal-sidebar .sidebar-btn {
+    width: auto !important;
+    white-space: nowrap !important;
+    padding: 0.45rem 0.75rem !important;
+    border-left: none !important;
+    border-radius: 8px !important;
+  }
+
+  .portal-sidebar .sidebar-btn.sidebar-btn-active,
+  .portal-sidebar .sidebar-btn-active {
+    border-left: none !important;
+    border-bottom: 2px solid #c8922a !important;
+    border-radius: 8px !important;
+  }
+
+  .main-content {
+    padding: 1rem 0.85rem;
+    max-width: 100%;
+  }
+
+  .glass-card {
+    padding: 1.15rem;
+  }
+
+  .btn {
+    padding: 0.65rem 1rem;
+    font-size: 0.88rem;
+  }
+
+  table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}

@@ -11,8 +11,6 @@ const PROXY_API_URL = '/api/send-email';
  * Resend email dispatcher via serverless proxy (bypasses browser CORS restrictions)
  */
 export const sendResendEmail = async ({ to, subject, html, from = null, replyTo = null }) => {
-  const apiKey = import.meta.env.VITE_RESEND_API_KEY;
-
   if (!to || (typeof to === 'string' && !to.includes('@')) || (Array.isArray(to) && to.length === 0)) {
     return { success: false, error: 'Invalid or missing recipient email address.' };
   }
@@ -26,7 +24,6 @@ export const sendResendEmail = async ({ to, subject, html, from = null, replyTo 
       to: recipients,
       subject: subject,
       html: html,
-      apiKey: apiKey,
     };
 
     if (replyTo || import.meta.env.VITE_HR_EMAIL) {

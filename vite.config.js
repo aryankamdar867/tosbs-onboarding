@@ -1,8 +1,8 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // Local dev middleware to handle /api/send-email during `npm run dev`
-const localEmailDevPlugin = () => ({
+const localEmailDevPlugin = (serverEnv) => ({
   name: 'local-email-dev-plugin',
   configureServer(server) {
     server.middlewares.use(async (req, res, next) => {
@@ -10,19 +10,42 @@ const localEmailDevPlugin = () => ({
         let body = '';
         req.on('data', chunk => {
           body += chunk;
+          if (body.length > 600 * 1024) {
+            req.destroy();
+          }
         });
         req.on('end', async () => {
           try {
             const parsed = JSON.parse(body || '{}');
+            // Use server environment variables only (never accept client apiKey)
             const apiKey =
-              parsed.apiKey ||
+              serverEnv.RESEND_API_KEY ||
+              serverEnv.VITE_RESEND_API_KEY ||
+              process.env.RESEND_API_KEY ||
               process.env.VITE_RESEND_API_KEY;
+
+            if (!apiKey || !apiKey.trim()) {
+              res.setHeader('Content-Type', 'application/json');
+              res.statusCode = 500;
+              res.end(JSON.stringify({ error: 'Server email provider API key is not configured.' }));
+              return;
+            }
+
+            const recipients = (Array.isArray(parsed.to) ? parsed.to : [parsed.to])
+              .map(r => String(r || '').trim())
+              .filter(Boolean);
+            if (!recipients.length || recipients.length > 5 || !parsed.subject || !parsed.html) {
+              res.setHeader('Content-Type', 'application/json');
+              res.statusCode = 400;
+              res.end(JSON.stringify({ error: 'Invalid recipient, subject, or HTML content.' }));
+              return;
+            }
 
             const payload = {
               from: parsed.from || 'onboarding@resend.dev',
-              to: Array.isArray(parsed.to) ? parsed.to : [parsed.to],
-              subject: parsed.subject,
-              html: parsed.html,
+              to: recipients,
+              subject: String(parsed.subject).trim(),
+              html: String(parsed.html),
             };
 
             if (parsed.replyTo) {
@@ -62,6 +85,9 @@ const localEmailDevPlugin = () => ({
 });
 
 // https://vite.dev/config/
-export default defineConfig({
-  plugins: [react(), localEmailDevPlugin()],
-})
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  return {
+    plugins: [react(), localEmailDevPlugin(env)],
+  };
+});
