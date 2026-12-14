@@ -434,8 +434,11 @@ export const buildNotificationInsertPayloads = ({
     is_critical: critical
   });
 
+  const resolvedType = is_announcement ? 'announcement' : (category || 'tasks');
+
   const fullRow = {
     employee_id: employee_id || null,
+    type: resolvedType,
     title: sanitizeNotificationPreview(title),
     message: packedMessage,
     is_announcement: Boolean(is_announcement),
@@ -453,6 +456,7 @@ export const buildNotificationInsertPayloads = ({
 
   const legacyFallbackRow = {
     employee_id: employee_id || null,
+    type: resolvedType,
     title: sanitizeNotificationPreview(title),
     message: packedMessage,
     is_announcement: Boolean(is_announcement),

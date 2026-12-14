@@ -67,7 +67,8 @@ import {
 } from './utils/letterHelpers';
 import {
   establishStaffSupabaseSession,
-  establishEmployeeSupabaseSession
+  establishEmployeeSupabaseSession,
+  registerAndClaimInvitedEmployee
 } from './utils/authSession';
 import {
   computeMonthlyEmployeeReport,
@@ -557,16 +558,18 @@ function App() {
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!session) return;
 
-      // Check server-bound portal staff/employee session first
+      // Derive trusted role strictly from server-side portal_role_assignments / profiles RPC (never user_metadata)
       let serverSession = null;
       try {
-        const { data: rpcRows } = await supabase.rpc('get_current_portal_session');
-        if (Array.isArray(rpcRows) && rpcRows[0]) serverSession = rpcRows[0];
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_my_portal_role');
+        if (!rpcErr) {
+          serverSession = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+        }
       } catch {}
 
-      const role = serverSession?.staff_role || session.user.user_metadata?.role;
+      const role = String(serverSession?.portal_role || '').toLowerCase();
       if (role === 'hr' || role === 'admin') {
-        setHrUser({ email: session.user.email || 'hr@tosbs.com', name: serverSession?.staff_name || 'HR Admin', role: 'admin' });
+        setHrUser({ email: session.user.email || 'hr@tosbs.com', name: serverSession?.display_name || 'HR Admin', role });
         setCurrentView('hr-dashboard');
         loadHrCelebrations();
         loadPerformanceData();
@@ -576,7 +579,7 @@ function App() {
         setLeadUser({
           id: idMap[role] || 'lead',
           username: idMap[role] || 'lead',
-          name: serverSession?.staff_name || 'Task Lead',
+          name: serverSession?.display_name || 'Task Lead',
           role
         });
         setCurrentView('performance-dashboard');
@@ -584,20 +587,16 @@ function App() {
         loadComplianceData();
         loadMonthlyReports();
         loadEmployees();
-      } else {
-        let data = null;
-        if (serverSession?.profile_id) {
-          const res = await supabase.from('profiles').select('*').eq('id', serverSession.profile_id).maybeSingle();
-          data = res.data;
-        }
-        if (!data) {
-          const res = await supabase.from('profiles').select('*').eq('auth_user_id', session.user.id).maybeSingle();
-          data = res.data;
-        }
+      } else if (serverSession?.profile_id) {
+        const { data } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', serverSession.profile_id)
+          .maybeSingle();
         if (data) {
           const blockCheck = await verifyActiveAccountBeforeLogin(data);
           if (blockCheck.blocked) {
-            await supabase.auth.signOut();
+            await supabase.auth.signOut({ scope: 'local' });
             alert(blockCheck.message);
             return;
           }
@@ -983,45 +982,26 @@ function App() {
     }
     setRegError('');
     try {
-      // 1. Direct Supabase check by invite_token (or short_code when column present)
-      let profile = null;
-      try {
-        const { data } = await supabase
-          .from('profiles')
-          .select('*')
-          .ilike('invite_token', cleanToken)
-          .maybeSingle();
-        if (data) profile = data;
-      } catch (e) {}
+      // Minimal pre-login RPC: never reads profiles anonymously and never returns passwords/PINs/secrets
+      const { data: rows, error: rpcErr } = await supabase.rpc('validate_portal_invite_token', {
+        p_token: cleanToken
+      });
+      if (rpcErr) throw rpcErr;
 
-      if (!profile) {
-        try {
-          const { data } = await supabase
-            .from('profiles')
-            .select('*')
-            .ilike('short_code', cleanToken)
-            .maybeSingle();
-          if (data) profile = data;
-        } catch (e) {}
-      }
-
-      // 2. Fallback to edge function if not found
-      if (!profile) {
-        try {
-          const res = await fetch(`${import.meta.env.VITE_SUPABASE_FUNCTIONS_URL}/validate-invite`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: cleanToken })
-          });
-          const result = await res.json();
-          if (result && result.profile) profile = result.profile;
-        } catch (e) {}
-      }
-
-      if (!profile) {
+      const inv = Array.isArray(rows) ? rows[0] : rows;
+      if (!inv || !inv.profile_id) {
         setRegError('Invalid or expired Short Code / Invite Token. Please check with HR.');
         return;
       }
+
+      const profile = {
+        id: inv.profile_id,
+        email: inv.email,
+        full_name: inv.full_name,
+        position: inv.position,
+        status: inv.status,
+        invite_token: cleanToken
+      };
 
       const blockCheck = await verifyActiveAccountBeforeLogin(profile);
       if (blockCheck.blocked) {
@@ -1029,37 +1009,19 @@ function App() {
         return;
       }
 
-      setActiveEmployee(profile);
-      if (profile.status === 'invited') {
-        setCurrentView('employee-register');
-      } else if (['digilocker_verified', 'approved'].includes(profile.status)) {
-        loadActiveEmployeeDetails(profile.id);
-        setCurrentView('employee-status');
-        loadTodayAttendance(profile.id);
-        loadAttendanceHistory(profile.id);
-        loadEmployeeLeaves(profile.id);
-        loadCelebrationsAndNotifications(profile.id);
-      } else {
-        // 'registered' or 'details_filled'
-        const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', profile.id).maybeSingle();
-        if (details) {
-          setWizardPersonal({
-            phone: details.phone_number || '', personalEmail: details.personal_email || '', dob: details.dob || '',
-            dateOfJoining: details.date_of_joining || '', gender: details.gender || 'Male',
-            permanentAddress: details.permanent_address || '', currentAddress: details.current_address || '',
-            fatherName: details.father_name || '', fatherDob: details.father_dob || '',
-            motherName: details.mother_name || '', motherDob: details.mother_dob || '',
-            maritalStatus: details.marital_status || 'Single', spouseName: details.spouse_name || '', spouseDob: details.spouse_dob || '',
-            numberOfKids: details.number_of_kids?.toString() || '0',
-            child1Name: details.child1_name || '', child1Dob: details.child1_dob || '',
-            child2Name: details.child2_name || '', child2Dob: details.child2_dob || '',
-            emergencyContact1: details.emergency_contact1 || '', emergencyContact2: details.emergency_contact2 || '',
-          });
-          if (details.education_history) setEducationHistory(details.education_history);
-          if (details.employment_history) setEmploymentHistory(details.employment_history);
-        }
-        setCurrentView('employee-wizard');
+      if (profile.status !== 'invited') {
+        setRegError('This invitation has already been claimed. Please sign in using your email and password.');
+        setCurrentView('employee-login');
+        return;
       }
+
+      if (inv.invite_expired) {
+        setRegError('This invitation token has expired. Please contact HR for a new invite.');
+        return;
+      }
+
+      setActiveEmployee(profile);
+      setCurrentView('employee-register');
     } catch (err) {
       console.error('Error validating token:', err);
       setRegError('Failed to validate code. Please try again.');
@@ -1070,74 +1032,44 @@ function App() {
     setPerfLoginError('');
     const userClean = (perfEmail || '').trim().toLowerCase();
     const passClean = (perfPassword || '').trim();
-
-    let matched = null;
-
-    if (['amar', 'amartosbs', 'amar@tosbs.com'].includes(userClean) && ['tosbs@011', 'amar@011', 'amar', 'tosbs'].includes(passClean)) {
-      matched = {
-        id: 'amar',
-        username: 'amar',
-        name: 'Amar',
-        role: 'lead_amar',
-        title: 'Task Lead (Amar)',
-        department: 'Operations & Tech',
-        avatar: 'AM'
-      };
-    } else if (['ruchi', 'ruchitosbs', 'ruchi@tosbs.com'].includes(userClean) && ['tosbs@011', 'ruchi@011', 'ruchi', 'tosbs'].includes(passClean)) {
-      matched = {
-        id: 'ruchi',
-        username: 'ruchi',
-        name: 'Ruchi',
-        role: 'lead_ruchi',
-        title: 'Task Lead (Ruchi)',
-        department: 'Operations & Business',
-        avatar: 'RU'
-      };
-    } else if (['riya', 'riyatosbs', 'riya@tosbs.com'].includes(userClean) && ['tosbs@011', 'riya@011', 'riya', 'tosbs'].includes(passClean)) {
-      matched = {
-        id: 'riya',
-        username: 'riya',
-        name: 'Riya',
-        role: 'lead_riya',
-        title: 'Task Lead (Riya)',
-        department: 'Operations & Delivery',
-        avatar: 'RI'
-      };
-    } else if (['hr', 'hrtosbs', 'admin', 'hr@tosbs.com'].includes(userClean) && ['tosbs@011', 'hr@011', 'tosbs'].includes(passClean)) {
-      matched = {
-        id: 'hr',
-        username: 'hr',
-        name: 'HR Admin',
-        role: 'lead_hr',
-        title: 'HR / Task Lead',
-        department: 'Human Resources',
-        avatar: 'HR'
-      };
+    if (!userClean || !passClean) {
+      setPerfLoginError('Please enter your email/username and password.');
+      return;
     }
 
-    if (matched) {
-      try {
-        await establishStaffSupabaseSession(supabase, {
-          username: userClean,
-          password: passClean,
-          staffRole: matched.role,
-          staffName: matched.name
-        });
-      } catch (authErr) {
-        console.error('Staff Auth Session error:', authErr);
-        setPerfLoginError('Could not establish authenticated Lead session: ' + (authErr.message || 'Check Supabase Auth configuration.'));
-        return;
-      }
+    try {
+      const staff = await establishStaffSupabaseSession(supabase, {
+        emailOrUsername: userClean,
+        password: passClean,
+        portalScope: 'performance'
+      });
 
-      setLeadUser(matched);
+      const idMap = { lead_amar: 'amar', lead_ruchi: 'ruchi', lead_riya: 'riya', lead_hr: 'hr', hr: 'hr', admin: 'hr' };
+      const titleMap = {
+        lead_amar: 'Task Lead (Amar)',
+        lead_ruchi: 'Task Lead (Ruchi)',
+        lead_riya: 'Task Lead (Riya)',
+        lead_hr: 'HR / Task Lead',
+        hr: 'HR / Task Lead',
+        admin: 'HR / Task Lead'
+      };
+      setLeadUser({
+        id: idMap[staff.portalRole] || staff.user.id,
+        username: idMap[staff.portalRole] || staff.user.email,
+        name: staff.displayName,
+        role: staff.portalRole,
+        title: titleMap[staff.portalRole] || 'Task Lead',
+        avatar: String(staff.displayName || 'TL').slice(0, 2).toUpperCase()
+      });
       setPerfLoginError('');
       setCurrentView('performance-dashboard');
       loadPerformanceData();
       loadComplianceData();
       loadMonthlyReports();
       loadEmployees();
-    } else {
-      setPerfLoginError('Invalid username or password for Task Management portal.');
+    } catch (authErr) {
+      console.error('Lead Auth Session error:', authErr);
+      setPerfLoginError(authErr.message || 'Invalid credentials or missing Lead role assignment.');
     }
   };
 
@@ -1147,69 +1079,67 @@ function App() {
     const emailClean = (hrEmail || '').trim().toLowerCase();
     const passClean = (hrPassword || '').trim();
 
-    // Check if team leads attempt to sign in on the HR portal
-    if (['ruchi', 'ruchitosbs', 'ruchi@tosbs.com', 'amar', 'amartosbs', 'amar@tosbs.com', 'riya', 'riyatosbs', 'riya@tosbs.com'].includes(emailClean)) {
-      setHrLoginError('Access denied: The HR portal can only be accessed by HR personnel. Team leads must sign in via the Task Portal.');
+    if (!emailClean || !passClean) {
+      setHrLoginError('Please enter your HR email/username and password.');
       return;
     }
 
-    const isGeneralHr = (emailClean === 'hrtosbs' || emailClean === 'admin@tosbs.com' || emailClean === 'hr@tosbs.com' || emailClean === 'hr') && (passClean === 'tosbs@011' || passClean === 'hr@011' || passClean === 'tosbs');
+    try {
+      const staff = await establishStaffSupabaseSession(supabase, {
+        emailOrUsername: emailClean,
+        password: passClean,
+        portalScope: 'hr'
+      });
 
-    if (isGeneralHr) {
-      try {
-        await establishStaffSupabaseSession(supabase, {
-          username: emailClean,
-          password: passClean,
-          staffRole: 'hr',
-          staffName: 'HR Admin'
-        });
-      } catch (authErr) {
-        console.error('HR Auth Session error:', authErr);
-        setHrLoginError('Could not establish authenticated HR session: ' + (authErr.message || 'Check Supabase Auth configuration.'));
-        return;
-      }
-
-      setHrUser({ email: 'hr@tosbs.com', name: 'HR Admin', role: 'admin' });
+      setHrUser({
+        email: staff.user.email || 'hr@tosbs.com',
+        name: staff.displayName || 'HR Admin',
+        role: staff.portalRole
+      });
       setHrLoginError('');
       setCurrentView('hr-dashboard');
       loadHrCelebrations();
       loadPerformanceData();
       loadMonthlyReports();
-    } else {
-      setHrLoginError('Invalid username or password. The HR portal can only be accessed by authorized HR personnel.');
+    } catch (authErr) {
+      console.error('HR Auth Session error:', authErr);
+      setHrLoginError(authErr.message || 'Access denied or invalid HR credentials.');
     }
   };
 
   const handleShortCodeLogin = async () => {
     const code = shortCode.trim().toUpperCase();
     const pin = shortCodePin.trim();
-    if (!code || !pin) { setShortCodeError('Please enter both your short code and PIN.'); return; }
+    if (!code || !pin) { setShortCodeError('Please enter both your short code and password.'); return; }
     setShortCodeLoading(true);
     setShortCodeError('');
     try {
-      let { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .ilike('invite_token', code)
-        .maybeSingle();
+      const { data: rows, error: lookupErr } = await supabase.rpc('lookup_portal_login_target', {
+        p_identifier: code,
+        p_mode: 'short_code'
+      });
+      if (lookupErr) throw lookupErr;
 
-      if (!data && !error) {
-        const scRes = await supabase.from('profiles').select('*').ilike('short_code', code).maybeSingle();
-        if (!scRes.error && scRes.data) data = scRes.data;
+      const target = Array.isArray(rows) ? rows[0] : rows;
+      if (!target || !target.login_email) {
+        setShortCodeError('Short code not found. Please check with HR.');
+        setShortCodeLoading(false);
+        return;
       }
 
-      if (error) throw error;
-      if (!data) { setShortCodeError('Short code not found. Please check with HR.'); setShortCodeLoading(false); return; }
-      if ((data.employee_pin || '').trim() !== pin) { setShortCodeError('Incorrect PIN. Please check with HR.'); setShortCodeLoading(false); return; }
+      const authSession = await establishEmployeeSupabaseSession(supabase, {
+        email: target.login_email,
+        password: pin
+      });
 
-      try {
-        await establishEmployeeSupabaseSession(supabase, {
-          profile: data,
-          secret: data.login_password || data.temp_password || pin
-        });
-      } catch (authErr) {
-        console.error('Short-code session error:', authErr);
-        setShortCodeError(authErr.message || 'Failed to establish authenticated session. Please contact HR.');
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authSession.profileId)
+        .single();
+
+      if (error || !data) {
+        setShortCodeError('Could not load authenticated employee profile.');
         setShortCodeLoading(false);
         return;
       }
@@ -1269,26 +1199,19 @@ function App() {
   if (!empLoginEmail || !empLoginPassword) { setEmpLoginError('Please enter your email and password.'); return; }
 
   try {
+    const authSession = await establishEmployeeSupabaseSession(supabase, {
+      email: empLoginEmail.trim().toLowerCase(),
+      password: empLoginPassword.trim()
+    });
+
     const { data, error } = await supabase
       .from('profiles')
       .select('*')
-      .eq('email', empLoginEmail.trim().toLowerCase())
+      .eq('id', authSession.profileId)
       .single();
 
-    if (error || !data) { setEmpLoginError('No account found with this email.'); return; }
+    if (error || !data) { setEmpLoginError('Unable to load authenticated employee profile.'); return; }
     if (data.status === 'invited') { setEmpLoginError('Please use your invite link to register first.'); return; }
-    if ((data.login_password || '').trim() !== empLoginPassword.trim()) { setEmpLoginError('Incorrect password.'); return; }
-
-    try {
-      await establishEmployeeSupabaseSession(supabase, {
-        profile: data,
-        secret: empLoginPassword.trim()
-      });
-    } catch (authErr) {
-      console.error('Employee Auth session error:', authErr);
-      setEmpLoginError(authErr.message || 'Unable to establish authenticated session. Please contact HR.');
-      return;
-    }
 
     const blockCheck = await verifyActiveAccountBeforeLogin(data);
     if (blockCheck.blocked) {
@@ -1358,6 +1281,7 @@ function App() {
         status: 'invited',
         short_code: code,
         invite_token: code,
+        invite_expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
         temp_password: tempPass,
         created_at: new Date().toISOString(),
       };
@@ -1531,36 +1455,26 @@ function App() {
   const handleEmployeeRegister = async (e) => {
     e.preventDefault();
     setRegError('');
-    if (!regTempPassword) { setRegError('Please enter the temporary password shared by HR.'); return; }
-    if (activeEmployee.temp_password && regTempPassword.trim() !== activeEmployee.temp_password.trim()) {
-      setRegError('Incorrect temporary password. Please check with HR.');
-      return;
-    }
+    if (!regTempPassword && !inviteToken) { setRegError('Please enter your invitation token or temporary password.'); return; }
     if (regPassword !== regConfirmPassword) { setRegError('Passwords do not match.'); return; }
     if (regPassword.length < 6) { setRegError('Password must be at least 6 characters.'); return; }
 
     try {
-      const authData = await establishEmployeeSupabaseSession(supabase, {
-        profile: { ...activeEmployee, login_password: regPassword },
-        secret: regTempPassword.trim()
+      await registerAndClaimInvitedEmployee(supabase, {
+        profileId: activeEmployee.id,
+        email: activeEmployee.email,
+        password: regPassword,
+        inviteToken: inviteToken || activeEmployee.invite_token || regTempPassword.trim()
       });
 
-      const updatePayload = {
-        status: 'registered',
-        login_password: regPassword,
-      };
-      if (authData?.user?.id) {
-        updatePayload.auth_user_id = authData.user.id;
-      }
-
-      const { error: dbError } = await supabase
+      const { data: claimedProfile, error: profFetchErr } = await supabase
         .from('profiles')
-        .update(updatePayload)
-        .eq('id', activeEmployee.id);
+        .select('*')
+        .eq('id', activeEmployee.id)
+        .single();
+      if (profFetchErr) throw profFetchErr;
 
-      if (dbError) throw dbError;
-
-      setActiveEmployee(prev => ({ ...prev, ...updatePayload }));
+      setActiveEmployee(claimedProfile);
       setCurrentView('employee-wizard');
     } catch (err) {
       console.error('Registration error:', err);
@@ -2691,6 +2605,7 @@ function App() {
   };
 
   const sendAnnouncement = async () => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!announcementForm.title.trim()) {
       alert('Please enter an announcement title.');
       return;
@@ -2734,6 +2649,7 @@ function App() {
       try {
         const payload = {
           employee_id: null,
+          type: 'announcement',
           title: announcementForm.title.trim(),
           message: endDate ? `${rawMessage}\n<!--END_DATE:${endDate}-->` : rawMessage,
           scheduled_date: startDate,
@@ -2757,6 +2673,7 @@ function App() {
   };
 
   const deleteAnnouncement = async (id) => {
+    if (!hrUser) { alert('Unauthorized: HR Admin access required.'); return; }
     if (!window.confirm('Delete this announcement?')) return;
     try {
       await supabase.from('profiles').delete().eq('id', id);
@@ -3962,6 +3879,7 @@ const loadReimbursements = async (empId) => {
       try {
         await supabase.from('notifications').insert({
           employee_id: null,
+          type: 'resignation',
           title: `📄 New Resignation Request — ${activeEmployee.full_name}`,
           message: `${activeEmployee.full_name} (${activeEmployee.position || 'Employee'}) has submitted a resignation request with desired last day ${resignationForm.requested_last_day}. Reason: ${resignationForm.reason}`,
           is_announcement: false,
@@ -4004,6 +3922,7 @@ const loadReimbursements = async (empId) => {
         const noticeDesc = days === 0 ? 'Immediate Exit (0 Days Notice)' : `${days} Days Notice (from ${start} to ${endDate})`;
         await supabase.from('notifications').insert({
           employee_id: employeeId,
+          type: 'resignation',
           title: '📋 Resignation Approved & Notice Period Assigned',
           message: `Your resignation has been approved. Notice period: ${noticeDesc}.`,
           is_announcement: false,
@@ -4054,6 +3973,7 @@ const loadReimbursements = async (empId) => {
       try {
         await supabase.from('notifications').insert({
           employee_id: employeeId,
+          type: 'resignation',
           title: '❌ Resignation Request Rejected',
           message: `Your resignation request has been rejected by HR.${hrNote ? ' Note: ' + hrNote : ''} Please contact HR for discussion.`,
           is_announcement: false,
@@ -6183,6 +6103,7 @@ const loadReimbursements = async (empId) => {
         const todayISO = istDate();
         await supabase.from('notifications').insert({
           employee_id: null,
+          type: 'announcement',
           title: `🎉 Welcome ${empName} to TOSBS!`,
           message: `${empName} has completed their onboarding and joined the team${empPos}! Please give them a warm welcome! 👏✨`,
           scheduled_date: todayISO,

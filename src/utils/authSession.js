@@ -1,12 +1,13 @@
 /**
  * src/utils/authSession.js
- * Establishes and binds real authenticated Supabase Auth JWT sessions for:
- *   - HR Admin & Task Leads (verified server-side against bcrypt hashes in portal_staff_accounts)
- *   - Employees (Email+Password, Short Code+PIN, Invite Registration)
- * Ensuring RLS policies receive valid auth.uid() identities without lockouts.
+ * Strict Supabase Auth & Server-Verified Role Session Helpers:
+ *   - ZERO hardcoded shared passwords
+ *   - ZERO trust in client-editable JWT user_metadata.role
+ *   - HR Admin & Task Leads authenticate via genuine Supabase Auth + portal_role_assignments RPC
+ *   - Employees authenticate via genuine Supabase Auth + email-verified profile binding RPC
  */
 
-const STAFF_EMAIL_MAP = {
+const STAFF_ALIAS_EMAILS = {
   amar: 'amar@tosbs.com',
   amartosbs: 'amar@tosbs.com',
   'amar@tosbs.com': 'amar@tosbs.com',
@@ -18,136 +19,170 @@ const STAFF_EMAIL_MAP = {
   'riya@tosbs.com': 'riya@tosbs.com',
   hr: 'hr@tosbs.com',
   hrtosbs: 'hr@tosbs.com',
-  'hrtosbs@tosbs.com': 'hr@tosbs.com',
-  admin: 'hr@tosbs.com',
-  'admin@tosbs.com': 'hr@tosbs.com',
+  'hrtosbs@tosbs.com': 'hrtosbs@tosbs.com',
+  admin: 'admin@tosbs.com',
+  'admin@tosbs.com': 'admin@tosbs.com',
   'hr@tosbs.com': 'hr@tosbs.com'
 };
 
-const normalizeAuthPassword = (raw = '') => {
-  const s = String(raw || '').trim();
-  if (s.length >= 6) return s;
-  return `${s}_tosbs_auth`.padEnd(8, '0');
-};
+const HR_ROLES = new Set(['hr', 'admin']);
+const LEAD_OR_HR_ROLES = new Set([
+  'hr',
+  'admin',
+  'lead_amar',
+  'lead_ruchi',
+  'lead_riya',
+  'lead_hr'
+]);
 
 /**
- * Authenticates HR Admin or Task Lead with Supabase Auth and binds staff role via RPC.
+ * Authenticates HR Admin or Task Lead strictly through Supabase Auth
+ * and verifies trusted server-side role assignment via get_my_portal_role().
  */
 export const establishStaffSupabaseSession = async (
   supabase,
-  { username, password, staffRole, staffName }
+  { emailOrUsername, password, portalScope = 'hr' }
 ) => {
-  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanId = String(emailOrUsername || '').trim().toLowerCase();
   const cleanPass = String(password || '').trim();
-  const canonicalEmail = STAFF_EMAIL_MAP[cleanUser] || cleanUser;
-  const authPassword = normalizeAuthPassword(cleanPass);
-
-  let authData;
-  const signInRes = await supabase.auth.signInWithPassword({
-    email: canonicalEmail,
-    password: authPassword
-  });
-
-  if (signInRes.error) {
-    const signUpRes = await supabase.auth.signUp({
-      email: canonicalEmail,
-      password: authPassword,
-      options: {
-        data: { role: staffRole, name: staffName }
-      }
-    });
-    if (signUpRes.error) {
-      throw new Error(signInRes.error.message || signUpRes.error.message || 'Authentication failed.');
-    }
-    authData = signUpRes.data;
-    if (!authData?.session) {
-      const retry = await supabase.auth.signInWithPassword({
-        email: canonicalEmail,
-        password: authPassword
-      });
-      if (retry.error) throw retry.error;
-      authData = retry.data;
-    }
-  } else {
-    authData = signInRes.data;
+  if (!cleanId || !cleanPass) {
+    throw new Error('Email/username and password are required.');
   }
 
-  // Verify credentials on database server and bind auth.uid() to portal_auth_sessions
-  const { error: rpcErr } = await supabase.rpc('verify_and_link_staff_session', {
-    p_username: cleanUser,
-    p_password: cleanPass
+  const email = STAFF_ALIAS_EMAILS[cleanId] || cleanId;
+  if (!email.includes('@')) {
+    throw new Error('Please enter a valid staff email or recognized username.');
+  }
+
+  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+    email,
+    password: cleanPass
   });
 
-  if (rpcErr) {
-    // Graceful compatibility if migration RPC has not yet been applied
-    if (!String(rpcErr.message || '').includes('verify_and_link_staff_session')) {
-      throw rpcErr;
+  if (authErr || !authData?.session) {
+    throw new Error(authErr?.message || 'Invalid staff credentials.');
+  }
+
+  const { data: roleRows, error: roleErr } = await supabase.rpc('get_my_portal_role');
+  if (roleErr) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    throw new Error(roleErr.message || 'Unable to verify server role assignment.');
+  }
+
+  const resolved = Array.isArray(roleRows) ? roleRows[0] : roleRows;
+  const portalRole = String(resolved?.portal_role || '').toLowerCase();
+  const displayName = resolved?.display_name || email;
+
+  if (portalScope === 'hr') {
+    if (!HR_ROLES.has(portalRole)) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      throw new Error('Access denied: account does not have HR Admin privileges on the server.');
+    }
+  } else if (portalScope === 'performance') {
+    if (!LEAD_OR_HR_ROLES.has(portalRole)) {
+      await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      throw new Error('Access denied: account does not have Lead or HR privileges on the server.');
     }
   }
 
-  return authData;
+  return {
+    session: authData.session,
+    user: authData.user,
+    portalRole,
+    displayName,
+    profileId: resolved?.profile_id || null
+  };
 };
 
 /**
- * Authenticates an Employee profile with Supabase Auth and links profiles.auth_user_id via RPC.
+ * Authenticates a returning employee via Supabase Auth and binds/verifies ownership
+ * exclusively via server-side link_authenticated_employee_profile() RPC.
  */
 export const establishEmployeeSupabaseSession = async (
   supabase,
-  { profile, secret }
+  { email, password }
 ) => {
-  if (!profile?.email) {
-    throw new Error('Employee email address is missing on profile.');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPassword = String(password || '');
+  if (!cleanEmail || !cleanPassword) {
+    throw new Error('Email and password are required.');
   }
 
-  const cleanEmail = String(profile.email).trim().toLowerCase();
-  const rawSecret = String(secret || profile.login_password || profile.temp_password || '').trim();
-  const authPassword = normalizeAuthPassword(rawSecret);
-
-  const trySignIn = async (pwd) =>
-    supabase.auth.signInWithPassword({ email: cleanEmail, password: pwd });
-
-  let authRes = await trySignIn(authPassword);
-
-  if (authRes.error && profile.login_password && profile.login_password.trim() !== authPassword) {
-    const fallbackSignIn = await trySignIn(profile.login_password.trim());
-    if (!fallbackSignIn.error) {
-      authRes = fallbackSignIn;
-    }
-  }
-
-  if (authRes.error) {
-    const signUpRes = await supabase.auth.signUp({
-      email: cleanEmail,
-      password: authPassword,
-      options: {
-        data: { role: 'employee', profile_id: profile.id }
-      }
-    });
-
-    if (signUpRes.error) {
-      throw new Error(authRes.error.message || signUpRes.error.message || 'Unable to establish employee session.');
-    }
-    authRes = signUpRes;
-    if (!authRes.data?.session) {
-      const retry = await trySignIn(authPassword);
-      if (retry.error) throw retry.error;
-      authRes = retry;
-    }
-  }
-
-  const { data: linkedOk, error: rpcErr } = await supabase.rpc('verify_and_link_employee_session', {
-    p_profile_id: profile.id,
-    p_secret: rawSecret
+  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
+    email: cleanEmail,
+    password: cleanPassword
   });
 
-  if (rpcErr) {
-    if (!String(rpcErr.message || '').includes('verify_and_link_employee_session')) {
-      throw rpcErr;
-    }
-  } else if (linkedOk === false) {
-    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
-    throw new Error('Account access verification failed or account is deactivated. Please contact HR.');
+  if (authErr || !authData?.session) {
+    throw new Error(authErr?.message || 'Invalid login credentials.');
   }
 
-  return authRes.data;
+  const { data: linkedProfileId, error: linkErr } = await supabase.rpc('link_authenticated_employee_profile');
+  if (linkErr) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    throw new Error(linkErr.message || 'Account verification failed.');
+  }
+
+  if (!linkedProfileId) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    throw new Error('No active employee profile matches this verified email address.');
+  }
+
+  return {
+    session: authData.session,
+    user: authData.user,
+    profileId: linkedProfileId
+  };
+};
+
+/**
+ * Registers and claims an invited employee profile with verified email ownership
+ * and a valid, single-use, unexpired invite token.
+ */
+export const registerAndClaimInvitedEmployee = async (
+  supabase,
+  { profileId, email, password, inviteToken }
+) => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPassword = String(password || '');
+  const cleanToken = String(inviteToken || '').trim();
+
+  if (!profileId || !cleanEmail || !cleanPassword || !cleanToken) {
+    throw new Error('Profile, email, password, and valid invitation token are required.');
+  }
+
+  let sessionResult;
+  const signUpRes = await supabase.auth.signUp({
+    email: cleanEmail,
+    password: cleanPassword
+  });
+
+  if (signUpRes.error) {
+    // Only allow sign-in fallback if the user already holds the exact Auth password
+    const signInRes = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password: cleanPassword
+    });
+    if (signInRes.error || !signInRes.data?.session) {
+      throw new Error(signUpRes.error.message || signInRes.error?.message || 'Registration failed.');
+    }
+    sessionResult = signInRes.data;
+  } else {
+    sessionResult = signUpRes.data;
+    if (!sessionResult?.session) {
+      throw new Error('Confirmation email sent. Please confirm your email address before claiming your profile.');
+    }
+  }
+
+  const { data: claimed, error: claimErr } = await supabase.rpc('claim_employee_profile_verified', {
+    p_profile_id: profileId,
+    p_invite_token: cleanToken
+  });
+
+  if (claimErr || claimed !== true) {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    throw new Error(claimErr?.message || 'Unable to verify and claim invited profile.');
+  }
+
+  return sessionResult;
 };

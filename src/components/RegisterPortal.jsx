@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabaseClient';
 export default function RegisterPortal() {
   const [email, setEmail] = useState('');
   const [profileId, setProfileId] = useState('');
+  const [inviteTokenParam, setInviteTokenParam] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -14,9 +15,11 @@ export default function RegisterPortal() {
     const queryParams = new URLSearchParams(window.location.search);
     const emailToken = queryParams.get('email') || '';
     const idToken = queryParams.get('id') || '';
+    const tok = queryParams.get('token') || queryParams.get('invite_token') || '';
 
     setEmail(emailToken);
     setProfileId(idToken);
+    setInviteTokenParam(tok);
   }, []);
 
   const handleRegisterSubmit = async (e) => {
@@ -59,28 +62,17 @@ export default function RegisterPortal() {
         throw new Error('Credential creation finished but failed to resolve valid user session.');
       }
 
-      // Bind Supabase Auth uid cleanly so subsequent profile & onboarding updates pass RLS
+      // Verify email ownership + single-use invite token on server before redirecting
       if (profileId) {
-        const { error: linkErr } = await supabase.rpc('verify_and_link_employee_session', {
-          p_profile_id: profileId,
-          p_secret: password
-        });
-        if (linkErr) {
-          console.warn('Session link note:', linkErr.message);
+        if (!inviteTokenParam) {
+          throw new Error('Invitation token is missing from registration link.');
         }
-
-        const { error: dbUpdateError } = await supabase
-          .from('profiles')
-          .update({
-            role: 'employee',
-            login_password: password,
-            auth_user_id: authData.user.id,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', profileId);
-
-        if (dbUpdateError) {
-          console.error("Profiles sync structural failure:", dbUpdateError.message);
+        const { data: claimed, error: claimErr } = await supabase.rpc('claim_employee_profile_verified', {
+          p_profile_id: profileId,
+          p_invite_token: inviteTokenParam
+        });
+        if (claimErr || claimed !== true) {
+          throw new Error(claimErr?.message || 'Unable to verify invitation claim.');
         }
       }
 
