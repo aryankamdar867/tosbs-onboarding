@@ -68,7 +68,8 @@ import {
 import {
   establishStaffSupabaseSession,
   establishEmployeeSupabaseSession,
-  registerAndClaimInvitedEmployee
+  registerAndClaimInvitedEmployee,
+  lookupPortalLoginTarget
 } from './utils/authSession';
 import {
   computeMonthlyEmployeeReport,
@@ -1164,7 +1165,7 @@ function App() {
         loadEmployeePerformanceData(data.id);
       } else {
         // First-time or mid-wizard employee → go to onboarding wizard
-        const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', data.id).single();
+        const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', data.id).maybeSingle();
         if (details) {
           if (details.education_history) setEducationHistory(details.education_history);
           if (details.employment_history) setEmploymentHistory(details.employment_history);
@@ -1188,7 +1189,7 @@ function App() {
       }
     } catch (err) {
       console.error(err);
-      setShortCodeError('Something went wrong. Please try again.');
+      setShortCodeError(err?.message || 'Something went wrong. Please try again.');
     }
     setShortCodeLoading(false);
   };
@@ -1196,12 +1197,34 @@ function App() {
   const handleEmployeeLogin = async (e) => {
   e.preventDefault();
   setEmpLoginError('');
-  if (!empLoginEmail || !empLoginPassword) { setEmpLoginError('Please enter your email and password.'); return; }
+  const cleanEmail = (empLoginEmail || '').trim().toLowerCase();
+  const rawPassword = String(empLoginPassword ?? '');
+  if (!cleanEmail || !rawPassword.trim()) { setEmpLoginError('Please enter your email and password.'); return; }
 
   try {
+    const loginTarget = await lookupPortalLoginTarget(supabase, {
+      identifier: cleanEmail,
+      mode: 'email'
+    });
+
+    if (!loginTarget) {
+      setEmpLoginError('No employee profile matches this email. For Lead or HR login, use the Task Portal or HR Portal.');
+      return;
+    }
+
+    if (loginTarget.status === 'invited') {
+      setEmpLoginError('This account is not activated yet. Enter your Short Code / Invite Token above to complete registration first.');
+      return;
+    }
+
+    if (['inactive', 'deactivated', 'disabled', 'terminated', 'offboarded', 'resigned'].includes(String(loginTarget.status || '').toLowerCase())) {
+      setEmpLoginError('Your account has been deactivated. Please contact HR for assistance.');
+      return;
+    }
+
     const authSession = await establishEmployeeSupabaseSession(supabase, {
-      email: empLoginEmail.trim().toLowerCase(),
-      password: empLoginPassword.trim()
+      email: loginTarget.login_email || cleanEmail,
+      password: rawPassword
     });
 
     const { data, error } = await supabase
@@ -1210,7 +1233,7 @@ function App() {
       .eq('id', authSession.profileId)
       .single();
 
-    if (error || !data) { setEmpLoginError('Unable to load authenticated employee profile.'); return; }
+    if (error || !data) { setEmpLoginError(error?.message || 'Unable to load authenticated employee profile.'); return; }
     if (data.status === 'invited') { setEmpLoginError('Please use your invite link to register first.'); return; }
 
     const blockCheck = await verifyActiveAccountBeforeLogin(data);
@@ -1220,7 +1243,7 @@ function App() {
       return;
     }
     setActiveEmployee(data);
-    const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', data.id).single();
+    const { data: details } = await supabase.from('employee_details').select('*').eq('employee_id', data.id).maybeSingle();
 
     if (details) {
       if (['digilocker_verified', 'approved'].includes(data.status)) {
@@ -1260,7 +1283,7 @@ function App() {
     }
   } catch (err) {
     console.error(err);
-    setEmpLoginError('Something went wrong. Please try again.');
+    setEmpLoginError(err?.message || 'Unable to sign in. Please verify your email and password.');
   }
 };
 
@@ -6541,11 +6564,11 @@ const loadReimbursements = async (empId) => {
               <form onSubmit={handleEmployeeLogin}>
                 <div className="form-group">
                   <label className="form-label">Work Email</label>
-                  <input type="email" placeholder="you@tosbs.com" value={empLoginEmail} onChange={(e) => setEmpLoginEmail(e.target.value)} className="form-input" />
+                  <input type="email" placeholder="you@tosbs.com" value={empLoginEmail} onChange={(e) => { setEmpLoginEmail(e.target.value); setEmpLoginError(''); }} className="form-input" />
                 </div>
                 <div className="form-group" style={{ marginBottom: '1rem' }}>
                   <label className="form-label">Password</label>
-                  <input type="password" placeholder="••••••••" value={empLoginPassword} onChange={(e) => setEmpLoginPassword(e.target.value)} className="form-input" />
+                  <input type="password" placeholder="••••••••" value={empLoginPassword} onChange={(e) => { setEmpLoginPassword(e.target.value); setEmpLoginError(''); }} className="form-input" />
                 </div>
                 {empLoginError && <p style={{ color: 'var(--color-danger)', fontSize: '0.8rem', marginBottom: '1rem' }}>{empLoginError}</p>}
                 <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>Login →</button>
@@ -6566,12 +6589,12 @@ const loadReimbursements = async (empId) => {
             </div>
             <form onSubmit={handleHrLogin}>
               <div className="form-group">
-                <label className="form-label">HR Username</label>
-                <input type="text" value={hrEmail} onChange={(e) => setHrEmail(e.target.value)} className="form-input" placeholder="hrtosbs" required autoFocus />
+                <label className="form-label">HR Username or Email</label>
+                <input type="text" value={hrEmail} onChange={(e) => { setHrEmail(e.target.value); setHrLoginError(''); }} className="form-input" placeholder="hrtosbs or hr@tosbs.com" required autoFocus />
               </div>
               <div className="form-group" style={{ marginBottom: '1.75rem' }}>
                 <label className="form-label">Password</label>
-                <input type="password" value={hrPassword} onChange={(e) => setHrPassword(e.target.value)} className="form-input" placeholder="••••••••" required />
+                <input type="password" value={hrPassword} onChange={(e) => { setHrPassword(e.target.value); setHrLoginError(''); }} className="form-input" placeholder="••••••••" required />
               </div>
               {hrLoginError && (
                 <div style={{ padding: '0.75rem', backgroundColor: 'var(--color-danger-bg)', border: '1px solid rgba(239,68,68,0.2)', color: 'var(--color-danger)', borderRadius: '8px', fontSize: '0.8rem', marginBottom: '1rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

@@ -7,22 +7,81 @@
  *   - Employees authenticate via genuine Supabase Auth + email-verified profile binding RPC
  */
 
-const STAFF_ALIAS_EMAILS = {
-  amar: 'amar@tosbs.com',
-  amartosbs: 'amar@tosbs.com',
-  'amar@tosbs.com': 'amar@tosbs.com',
-  ruchi: 'ruchi@tosbs.com',
-  ruchitosbs: 'ruchi@tosbs.com',
-  'ruchi@tosbs.com': 'ruchi@tosbs.com',
-  riya: 'riya@tosbs.com',
-  riyatosbs: 'riya@tosbs.com',
-  'riya@tosbs.com': 'riya@tosbs.com',
-  hr: 'hr@tosbs.com',
-  hrtosbs: 'hr@tosbs.com',
-  'hrtosbs@tosbs.com': 'hrtosbs@tosbs.com',
-  admin: 'admin@tosbs.com',
-  'admin@tosbs.com': 'admin@tosbs.com',
-  'hr@tosbs.com': 'hr@tosbs.com'
+const getConfiguredHrEmail = () => {
+  try {
+    const raw = import.meta?.env?.VITE_HR_EMAIL;
+    return raw ? String(raw).trim().toLowerCase() : '';
+  } catch {
+    return '';
+  }
+};
+
+const dedupeNonEmpty = (items = []) => {
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    const clean = String(item || '').trim().toLowerCase();
+    if (!clean || !clean.includes('@') || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+};
+
+export const resolveStaffCandidateEmails = (emailOrUsername = '') => {
+  const cleanId = String(emailOrUsername || '').trim().toLowerCase();
+  if (!cleanId) return [];
+  if (cleanId.includes('@')) return [cleanId];
+
+  const viteHr = getConfiguredHrEmail();
+  const aliasCandidates = {
+    amar: ['amar@tosbs.com', 'amartosbs@tosbs.com'],
+    amartosbs: ['amar@tosbs.com', 'amartosbs@tosbs.com'],
+    ruchi: ['ruchi@tosbs.com', 'ruchitosbs@tosbs.com'],
+    ruchitosbs: ['ruchi@tosbs.com', 'ruchitosbs@tosbs.com'],
+    riya: ['riya@tosbs.com', 'riyatosbs@tosbs.com'],
+    riyatosbs: ['riya@tosbs.com', 'riyatosbs@tosbs.com'],
+    hr: ['hr@tosbs.com', 'hrtosbs@tosbs.com', 'admin@tosbs.com', viteHr],
+    hrtosbs: ['hrtosbs@tosbs.com', 'hr@tosbs.com', 'admin@tosbs.com', viteHr],
+    admin: ['admin@tosbs.com', 'hr@tosbs.com', 'hrtosbs@tosbs.com', viteHr]
+  };
+
+  return dedupeNonEmpty(aliasCandidates[cleanId] || []);
+};
+
+const signInWithPasswordSmart = async (supabase, email, rawPassword) => {
+  const exact = String(rawPassword ?? '');
+  const trimmed = exact.trim();
+  let res = await supabase.auth.signInWithPassword({ email, password: exact });
+  if (res?.error && trimmed && trimmed !== exact) {
+    const msg = String(res.error.message || '').toLowerCase();
+    if (msg.includes('invalid') || msg.includes('credentials')) {
+      res = await supabase.auth.signInWithPassword({ email, password: trimmed });
+    }
+  }
+  return res;
+};
+
+/**
+ * Minimal pre-login RPC wrapper: resolves login_email & lifecycle status safely
+ * without opening anonymous SELECT on public.profiles.
+ */
+export const lookupPortalLoginTarget = async (
+  supabase,
+  { identifier, mode = 'email' }
+) => {
+  const cleanId = String(identifier || '').trim();
+  if (!cleanId) return null;
+
+  const { data, error } = await supabase.rpc('lookup_portal_login_target', {
+    p_identifier: cleanId,
+    p_mode: mode
+  });
+  if (error) {
+    throw new Error(error.message || 'Unable to verify login account lookup.');
+  }
+  const target = Array.isArray(data) ? data[0] : data;
+  return target || null;
 };
 
 const HR_ROLES = new Set(['hr', 'admin']);
@@ -44,23 +103,37 @@ export const establishStaffSupabaseSession = async (
   { emailOrUsername, password, portalScope = 'hr' }
 ) => {
   const cleanId = String(emailOrUsername || '').trim().toLowerCase();
-  const cleanPass = String(password || '').trim();
-  if (!cleanId || !cleanPass) {
+  const rawPass = String(password ?? '');
+  if (!cleanId || !rawPass.trim()) {
     throw new Error('Email/username and password are required.');
   }
 
-  const email = STAFF_ALIAS_EMAILS[cleanId] || cleanId;
-  if (!email.includes('@')) {
+  const candidateEmails = resolveStaffCandidateEmails(cleanId);
+  if (candidateEmails.length === 0) {
     throw new Error('Please enter a valid staff email or recognized username.');
   }
 
-  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-    email,
-    password: cleanPass
-  });
+  let authData = null;
+  let lastAuthErr = null;
+  let matchedEmail = candidateEmails[0];
 
-  if (authErr || !authData?.session) {
-    throw new Error(authErr?.message || 'Invalid staff credentials.');
+  for (const candidateEmail of candidateEmails) {
+    const { data, error } = await signInWithPasswordSmart(supabase, candidateEmail, rawPass);
+    if (!error && data?.session) {
+      authData = data;
+      matchedEmail = candidateEmail;
+      break;
+    }
+    lastAuthErr = error;
+    const msg = String(error?.message || '').toLowerCase();
+    // Stop trying alternative aliases if error is a real account state block rather than credentials
+    if (msg.includes('confirm') || msg.includes('banned') || msg.includes('rate limit')) {
+      break;
+    }
+  }
+
+  if (!authData?.session) {
+    throw new Error(lastAuthErr?.message || 'Invalid staff credentials.');
   }
 
   const { data: roleRows, error: roleErr } = await supabase.rpc('get_my_portal_role');
@@ -71,7 +144,14 @@ export const establishStaffSupabaseSession = async (
 
   const resolved = Array.isArray(roleRows) ? roleRows[0] : roleRows;
   const portalRole = String(resolved?.portal_role || '').toLowerCase();
-  const displayName = resolved?.display_name || email;
+  const displayName = resolved?.display_name || matchedEmail;
+
+  if (!portalRole || portalRole === 'employee') {
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    throw new Error(
+      `Signed into Supabase as ${authData.user?.email || matchedEmail}, but no HR/Lead entry exists in portal_role_assignments.`
+    );
+  }
 
   if (portalScope === 'hr') {
     if (!HR_ROLES.has(portalRole)) {
@@ -103,15 +183,16 @@ export const establishEmployeeSupabaseSession = async (
   { email, password }
 ) => {
   const cleanEmail = String(email || '').trim().toLowerCase();
-  const cleanPassword = String(password || '');
-  if (!cleanEmail || !cleanPassword) {
+  const rawPassword = String(password ?? '');
+  if (!cleanEmail || !rawPassword.trim()) {
     throw new Error('Email and password are required.');
   }
 
-  const { data: authData, error: authErr } = await supabase.auth.signInWithPassword({
-    email: cleanEmail,
-    password: cleanPassword
-  });
+  const { data: authData, error: authErr } = await signInWithPasswordSmart(
+    supabase,
+    cleanEmail,
+    rawPassword
+  );
 
   if (authErr || !authData?.session) {
     throw new Error(authErr?.message || 'Invalid login credentials.');

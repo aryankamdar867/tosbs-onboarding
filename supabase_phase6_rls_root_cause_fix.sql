@@ -78,6 +78,7 @@ FROM (
   VALUES
     ('hr@tosbs.com', 'hr', 'HR Admin'),
     ('hrtosbs@tosbs.com', 'hr', 'HR Admin'),
+    ('hrtosbs@gmail.com', 'hr', 'HR Admin'),
     ('admin@tosbs.com', 'admin', 'HR Admin'),
     ('amar@tosbs.com', 'lead_amar', 'Amar'),
     ('ruchi@tosbs.com', 'lead_ruchi', 'Ruchi'),
@@ -209,7 +210,15 @@ BEGIN
       AND (
         UPPER(BTRIM(COALESCE(p.invite_token, ''))) = UPPER(v_clean)
         OR UPPER(BTRIM(COALESCE(p.short_code, ''))) = UPPER(v_clean)
+        OR (v_clean ~* '^TOSBS[0-9]+$' AND UPPER(BTRIM(COALESCE(p."position", ''))) LIKE '% - ' || UPPER(v_clean))
       )
+    ORDER BY
+      CASE
+        WHEN p.status = 'approved' THEN 0
+        WHEN p.status IN ('digilocker_verified', 'details_filled', 'registered', 'invited') THEN 1
+        ELSE 2
+      END,
+      p.created_at DESC NULLS LAST
     LIMIT 1;
   ELSE
     RETURN QUERY
@@ -222,6 +231,13 @@ BEGIN
     FROM public.profiles p
     WHERE p.role IS DISTINCT FROM 'announcement'
       AND LOWER(BTRIM(p.email)) = LOWER(v_clean)
+    ORDER BY
+      CASE
+        WHEN p.status = 'approved' THEN 0
+        WHEN p.status IN ('digilocker_verified', 'details_filled', 'registered', 'invited') THEN 1
+        ELSE 2
+      END,
+      p.created_at DESC NULLS LAST
     LIMIT 1;
   END IF;
 END;
@@ -264,6 +280,7 @@ BEGIN
       (p.invite_token_hash IS NOT NULL AND extensions.crypt(UPPER(v_clean), p.invite_token_hash) = p.invite_token_hash)
       OR UPPER(BTRIM(COALESCE(p.invite_token, ''))) = UPPER(v_clean)
       OR UPPER(BTRIM(COALESCE(p.short_code, ''))) = UPPER(v_clean)
+      OR (v_clean ~* '^TOSBS[0-9]+$' AND UPPER(BTRIM(COALESCE(p."position", ''))) LIKE '% - ' || UPPER(v_clean))
     )
   LIMIT 1;
 END;
@@ -367,12 +384,14 @@ BEGIN
     RAISE EXCEPTION 'Invalid invitation token.';
   END IF;
 
+  PERFORM set_config('app.trusted_profile_rpc', '1', true);
   UPDATE public.profiles
   SET
     auth_user_id = v_uid,
     invite_used_at = NOW(),
     status = 'registered'
   WHERE id = p_profile_id;
+  PERFORM set_config('app.trusted_profile_rpc', '', true);
 
   RETURN TRUE;
 END;
@@ -415,6 +434,14 @@ BEGIN
   FROM public.profiles
   WHERE LOWER(BTRIM(email)) = LOWER(BTRIM(COALESCE(v_auth.email, '')))
     AND role IS DISTINCT FROM 'announcement'
+  ORDER BY
+    (auth_user_id = v_uid) DESC NULLS LAST,
+    CASE
+      WHEN status = 'approved' THEN 0
+      WHEN status IN ('digilocker_verified', 'details_filled', 'registered', 'invited') THEN 1
+      ELSE 2
+    END,
+    created_at DESC NULLS LAST
   LIMIT 1
   FOR UPDATE;
 
@@ -440,14 +467,18 @@ BEGIN
       v_auto_deact := v_res.notice_end_date::DATE + 5;
       IF v_today_ist >= v_auto_deact THEN
         UPDATE public.resignations SET status = 'deactivated', deactivated_at = NOW() WHERE id = v_res.id;
+        PERFORM set_config('app.trusted_profile_rpc', '1', true);
         UPDATE public.profiles SET status = 'resigned' WHERE id = v_prof.id;
+        PERFORM set_config('app.trusted_profile_rpc', '', true);
         RAISE EXCEPTION 'Notice period completed; account automatically deactivated.';
       END IF;
     END IF;
   END IF;
 
   IF v_prof.auth_user_id IS NULL THEN
+    PERFORM set_config('app.trusted_profile_rpc', '1', true);
     UPDATE public.profiles SET auth_user_id = v_uid WHERE id = v_prof.id;
+    PERFORM set_config('app.trusted_profile_rpc', '', true);
   ELSIF v_prof.auth_user_id <> v_uid THEN
     RAISE EXCEPTION 'Security violation: profile belongs to a different Auth identity.';
   END IF;
@@ -560,7 +591,9 @@ LANGUAGE plpgsql
 SET search_path = public, pg_temp
 AS $$
 BEGIN
-  IF COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'authenticated' OR auth.uid() IS NULL THEN
+  IF COALESCE(current_setting('request.jwt.claim.role', true), '') <> 'authenticated'
+     OR auth.uid() IS NULL
+     OR COALESCE(current_setting('app.trusted_profile_rpc', true), '') = '1' THEN
     RETURN NEW;
   END IF;
 
