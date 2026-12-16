@@ -75,7 +75,7 @@ export const RelievingLetterDocument = ({ data, id = 'tosbs-relieving-letter-doc
   };
 
   const headerRender = () => (
-    <div style={{ marginBottom: '30px', position: 'relative', zIndex: 1 }}>
+    <div style={{ marginBottom: '24px', position: 'relative', zIndex: 1 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         {/* Left thick black accent bar */}
         <div style={{ height: '7px', backgroundColor: '#000000', flex: 1, marginRight: '24px' }} />
@@ -84,7 +84,7 @@ export const RelievingLetterDocument = ({ data, id = 'tosbs-relieving-letter-doc
           <img
             src="/Capture.JPG"
             alt="TOSBS - THE ONE STOP BUSINESS SOLUTION"
-            style={{ height: '48px', width: 'auto', objectFit: 'contain' }}
+            style={{ height: '72px', width: 'auto', objectFit: 'contain' }}
           />
         </div>
       </div>
@@ -218,18 +218,18 @@ export const RelievingLetterDocument = ({ data, id = 'tosbs-relieving-letter-doc
           </p>
 
           {/* Signatory Section */}
-          <div style={{ marginTop: '28px', marginBottom: '20px' }}>
+          <div style={{ marginTop: '20px', marginBottom: '16px' }}>
             <p style={{ margin: '0 0 6px 0', fontWeight: 700, fontSize: '13px', color: '#000000' }}>
               For TOSBS Private limited
             </p>
 
             {/* Official Stamp & Signature Overlay */}
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '80px', margin: '4px 0' }}>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '115px', margin: '6px 0' }}>
               <img
                 src="/tosbs_stamp.png"
                 alt="TOSBS Official Stamp"
                 style={{
-                  height: '80px',
+                  height: '115px',
                   width: 'auto',
                   objectFit: 'contain',
                   opacity: 0.95,
@@ -241,11 +241,11 @@ export const RelievingLetterDocument = ({ data, id = 'tosbs-relieving-letter-doc
                 src="/tosbs_signature.png"
                 alt="Authorized Signatory"
                 style={{
-                  height: '62px',
+                  height: '88px',
                   width: 'auto',
                   objectFit: 'contain',
-                  marginLeft: '-35px',
-                  marginTop: '8px',
+                  marginLeft: '-42px',
+                  marginTop: '10px',
                   pointerEvents: 'none'
                 }}
               />
