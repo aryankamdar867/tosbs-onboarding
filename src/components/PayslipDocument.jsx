@@ -110,7 +110,7 @@ export const PayslipDocument = ({ emp, breakdown, monthStr, isProvisional = fals
       {/* Top Header Section */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '25px' }}>
         <div>
-          <img src="/Capture.JPG" alt="TOSBS" style={{ height: '48px', objectFit: 'contain' }} />
+          <img src="/Capture.JPG" alt="TOSBS" style={{ height: '72px', width: 'auto', objectFit: 'contain' }} />
           <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.05em', color: '#111827', marginTop: '2px' }}>
             THE ONE STOP BUSINESS SOLUTION
           </div>
@@ -282,10 +282,41 @@ export const PayslipDocument = ({ emp, breakdown, monthStr, isProvisional = fals
 
       {/* Signature Section */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', marginTop: '20px' }}>
-        <p style={{ margin: '0 0 45px 0', fontWeight: 700, fontSize: '14px' }}>
+        <p style={{ margin: '0 0 6px 0', fontWeight: 700, fontSize: '14px' }}>
           For TOSBS Advisors Private Limited
         </p>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: '13px' }}>
+
+        {/* Official Stamp & Signature Overlay */}
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '115px', margin: '6px 0' }}>
+          <img
+            src="/tosbs_stamp.png"
+            alt="TOSBS Official Stamp"
+            style={{
+              height: '115px',
+              width: 'auto',
+              objectFit: 'contain',
+              opacity: 0.95,
+              transform: 'rotate(-4deg)',
+              pointerEvents: 'none'
+            }}
+          />
+          <img
+            src="/tosbs_signature.png"
+            alt="Authorized Signatory"
+            style={{
+              height: '88px',
+              width: 'auto',
+              objectFit: 'contain',
+              marginLeft: '-42px',
+              marginTop: '10px',
+              position: 'relative',
+              zIndex: 2,
+              pointerEvents: 'none'
+            }}
+          />
+        </div>
+
+        <p style={{ margin: '4px 0 0 0', fontWeight: 700, fontSize: '13px' }}>
           (Authorized Signatory)
         </p>
         <p style={{ margin: '2px 0 0 0', fontWeight: 700, fontSize: '13px' }}>

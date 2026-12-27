@@ -113,7 +113,7 @@ export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => 
   const headerRender = () => (
     <div style={{ marginBottom: '15px', position: 'relative', zIndex: 1 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-start' }}>
-        <img src="/Capture.JPG" alt="TOSBS" style={{ height: '52px', objectFit: 'contain' }} />
+        <img src="/Capture.JPG" alt="TOSBS" style={{ height: '72px', width: 'auto', objectFit: 'contain' }} />
       </div>
       <hr style={{ border: 'none', borderTop: '1.5px solid #000000', margin: '10px 0 0 0' }} />
     </div>
@@ -271,15 +271,15 @@ export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => 
 
             <div style={{ margin: '15px 0 25px 0' }}>
               <p style={{ margin: '0 0 4px 0', fontWeight: 700 }}>For TOSBS Advisors Private Limited</p>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '82px', margin: '4px 0' }}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '115px', margin: '6px 0' }}>
                 <img
                   src="/tosbs_stamp.png"
                   alt="TOSBS Official Stamp"
                   style={{
-                    height: '82px',
+                    height: '115px',
                     width: 'auto',
                     objectFit: 'contain',
-                    opacity: 0.92,
+                    opacity: 0.95,
                     transform: 'rotate(-4deg)',
                     pointerEvents: 'none'
                   }}
@@ -288,11 +288,11 @@ export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => 
                   src="/tosbs_signature.png"
                   alt="Authorized Signatory"
                   style={{
-                    height: '62px',
+                    height: '88px',
                     width: 'auto',
                     objectFit: 'contain',
-                    marginLeft: '-35px',
-                    marginTop: '6px',
+                    marginLeft: '-42px',
+                    marginTop: '10px',
                     position: 'relative',
                     zIndex: 2,
                     pointerEvents: 'none'
@@ -412,15 +412,15 @@ export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => 
             </div>
             <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
               <p style={{ margin: '0 0 4px 0', fontWeight: 700 }}>For TOSBS Advisors Private Limited</p>
-              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '65px', margin: '2px 0' }}>
+              <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: '115px', margin: '6px 0' }}>
                 <img
                   src="/tosbs_stamp.png"
                   alt="TOSBS Official Stamp"
                   style={{
-                    height: '65px',
+                    height: '115px',
                     width: 'auto',
                     objectFit: 'contain',
-                    opacity: 0.92,
+                    opacity: 0.95,
                     transform: 'rotate(-4deg)',
                     pointerEvents: 'none'
                   }}
@@ -429,11 +429,11 @@ export const OfferLetterDocument = ({ data, id = 'tosbs-offer-letter-doc' }) => 
                   src="/tosbs_signature.png"
                   alt="Authorized Signatory"
                   style={{
-                    height: '50px',
+                    height: '88px',
                     width: 'auto',
                     objectFit: 'contain',
-                    marginLeft: '-28px',
-                    marginTop: '4px',
+                    marginLeft: '-42px',
+                    marginTop: '10px',
                     position: 'relative',
                     zIndex: 2,
                     pointerEvents: 'none'
