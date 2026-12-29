@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import {
-  FileText, Download, Plus, Lock, Eye, Edit3, RefreshCw, TrendingUp, CheckCircle2, Users
+  FileText, Download, Plus, Lock, Eye, Edit3, RefreshCw, CheckCircle2, Users
 } from 'lucide-react';
 import {
   getCurrentMonthIST,
@@ -30,7 +30,6 @@ export const MonthlyReportsView = ({
   const [employeeFilter, setEmployeeFilter] = useState('all');
   const [leadFilter, setLeadFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'draft' | 'finalized' | 'missing'
-  const [showCompareView, setShowCompareView] = useState(false);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
 
   const isHr = isHrAdminUser(leadUser);
@@ -99,21 +98,10 @@ export const MonthlyReportsView = ({
     const generated = rows.filter(r => r.report).length;
     const finalized = rows.filter(r => r.status === 'finalized').length;
     const drafts = rows.filter(r => r.status === 'draft').length;
-    const withScores = rows.filter(r => r.report?.scorecard_metrics?.has_data);
-    const avgPct =
-      withScores.length > 0
-        ? Math.round(withScores.reduce((acc, r) => acc + Number(r.report.scorecard_metrics.overall_percentage || 0), 0) / withScores.length)
-        : null;
-    return { total, generated, finalized, drafts, avgPct };
+    return { total, generated, finalized, drafts };
   }, [rows]);
 
-  // Multi-month comparison series for current scoped employees
-  const availableMonths = useMemo(() => {
-    const set = new Set([selectedMonth, prevMonthStr]);
-    monthlyReports.forEach(r => { if (r.month) set.add(r.month); });
-    return Array.from(set).filter(Boolean).sort().reverse().slice(0, 6);
-  }, [monthlyReports, selectedMonth, prevMonthStr]);
-
+  // Multi-month comparison removed for a simpler, non-competitive monthly summary view
   const handleBatchGenerate = async () => {
     setIsBatchRunning(true);
     try {
@@ -142,19 +130,11 @@ export const MonthlyReportsView = ({
               Phase 4 • Performance Evaluation & Snapshots
             </div>
             <h2 style={{ margin: '2px 0 0', fontSize: '1.25rem', fontWeight: 800, color: '#0f172a' }}>
-              Monthly Employee Performance Report Cards
+              Monthly Work &amp; Performance Reports
             </h2>
           </div>
 
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              type="button"
-              onClick={() => setShowCompareView(prev => !prev)}
-              className="btn btn-secondary"
-              style={{ padding: '7px 13px', fontSize: '0.8rem', borderColor: showCompareView ? '#c8922a' : '#cbd5e1', backgroundColor: showCompareView ? '#fef3c7' : '#ffffff', color: '#0f172a' }}
-            >
-              <TrendingUp size={15} /> {showCompareView ? 'Standard View' : 'Compare Across Months'}
-            </button>
             <button
               type="button"
               onClick={handleAutoMonthEndClick}
@@ -257,86 +237,7 @@ export const MonthlyReportsView = ({
           <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Drafts Pending Review</div>
           <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>{summary.drafts}</div>
         </div>
-        <div className="glass-card" style={{ padding: '1rem 1.25rem' }}>
-          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Avg Quality Percentage</div>
-          <div style={{ fontSize: '1.65rem', fontWeight: 800, color: '#c8922a', marginTop: '4px' }}>
-            {summary.avgPct !== null ? `${summary.avgPct}%` : '—'}
-          </div>
-        </div>
       </div>
-
-      {/* Multi-Month Comparison Matrix (when toggled) */}
-      {showCompareView && (
-        <div className="glass-card" style={{ padding: '1.25rem' }}>
-          <h3 style={{ margin: '0 0 0.75rem', fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>
-            Month-Over-Month Employee Performance Comparison
-          </h3>
-          <div className="table-container">
-            <table className="custom-table">
-              <thead>
-                <tr>
-                  <th>Employee</th>
-                  {availableMonths.map(m => (
-                    <th key={m}>{m}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={availableMonths.length + 1} style={{ textAlign: 'center', color: '#64748b' }}>
-                      No employees match current filters.
-                    </td>
-                  </tr>
-                ) : (
-                  rows.map(({ emp, empCode }) => (
-                    <tr key={emp.id}>
-                      <td>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{emp.full_name}</div>
-                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>{empCode}</div>
-                      </td>
-                      {availableMonths.map(m => {
-                        const r = reportByEmpMonth[`${emp.id}_${m}`];
-                        if (!r) {
-                          return <td key={m} style={{ color: '#94a3b8', fontSize: '0.78rem' }}>—</td>;
-                        }
-                        const sc = r.scorecard_metrics || {};
-                        const gi = getScorecardGradeInfo(sc.has_data ? sc.overall_percentage : null);
-                        return (
-                          <td key={m}>
-                            <button
-                              type="button"
-                              onClick={() => onOpenReportModal(r)}
-                              style={{
-                                border: `1px solid ${gi.color}40`,
-                                backgroundColor: gi.bg,
-                                color: '#0f172a',
-                                borderRadius: '8px',
-                                padding: '5px 8px',
-                                fontSize: '0.74rem',
-                                cursor: 'pointer',
-                                textAlign: 'left',
-                                width: '100%'
-                              }}
-                            >
-                              <div style={{ fontWeight: 800, color: gi.color }}>
-                                {sc.has_data ? `${sc.overall_percentage}% (${sc.grade})` : 'No Scorecards'}
-                              </div>
-                              <div style={{ fontSize: '0.68rem', color: '#475569' }}>
-                                Done: {r.task_metrics?.completed_during_month ?? 0} • {r.status === 'finalized' ? '🔒 Final' : 'Draft'}
-                              </div>
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       {/* Main Monthly Reports Table */}
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
@@ -348,16 +249,15 @@ export const MonthlyReportsView = ({
                 <th>Lead</th>
                 <th>Status</th>
                 <th>Tasks (Done / Assigned)</th>
-                <th>1st-Time Approval</th>
                 <th>Client Delay Excl.</th>
-                <th>5-Pillar Grade & Prev Delta</th>
+                <th>Monthly Rating</th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
+                  <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: '#64748b' }}>
                     <Users size={28} style={{ margin: '0 auto 0.5rem', opacity: 0.5 }} />
                     <div>No employee reports match your current filters.</div>
                   </td>
@@ -365,11 +265,9 @@ export const MonthlyReportsView = ({
               ) : (
                 rows.map(({ emp, empCode, inferredLead, report }) => {
                   const tm = report?.task_metrics;
-                  const rm = report?.review_metrics;
                   const dm = report?.deadline_metrics;
                   const sm = report?.scorecard_metrics;
                   const gradeInfo = getScorecardGradeInfo(sm?.has_data ? sm.overall_percentage : null);
-                  const prevDelta = sm?.previous_month?.delta_percentage;
 
                   return (
                     <tr key={emp.id}>
@@ -396,11 +294,6 @@ export const MonthlyReportsView = ({
                       <td style={{ fontSize: '0.84rem', fontWeight: 700 }}>
                         {report ? `${tm?.completed_during_month ?? 0} / ${tm?.assigned_during_month ?? 0}` : '—'}
                       </td>
-                      <td style={{ fontSize: '0.84rem', fontWeight: 700, color: '#2563eb' }}>
-                        {report && rm?.first_time_approval_rate !== null && rm?.first_time_approval_rate !== undefined
-                          ? `${rm.first_time_approval_rate}%`
-                          : '—'}
-                      </td>
                       <td style={{ fontSize: '0.82rem', color: '#b45309', fontWeight: 600 }}>
                         {report ? (dm?.verified_client_delay_str || '0h') : '—'}
                       </td>
@@ -408,18 +301,11 @@ export const MonthlyReportsView = ({
                         {!report ? (
                           <span style={{ color: '#94a3b8' }}>—</span>
                         ) : sm?.has_data ? (
-                          <div>
-                            <span style={{ fontWeight: 800, color: gradeInfo.color }}>
-                              {sm.grade} ({sm.overall_percentage}%)
-                            </span>
-                            {prevDelta !== null && prevDelta !== undefined && (
-                              <span style={{ marginLeft: '6px', fontSize: '0.72rem', fontWeight: 700, color: prevDelta >= 0 ? '#0f9d6e' : '#dc2626' }}>
-                                {prevDelta >= 0 ? `+${prevDelta}% ↑` : `${prevDelta}% ↓`}
-                              </span>
-                            )}
-                          </div>
+                          <span style={{ fontWeight: 800, color: gradeInfo.color }}>
+                            {sm.overall_average_score} / 50 ({sm.overall_percentage}%)
+                          </span>
                         ) : (
-                          <span style={{ fontSize: '0.76rem', color: '#64748b' }}>No Scorecards</span>
+                          <span style={{ fontSize: '0.76rem', color: '#d97706', fontWeight: 600 }}>Pending Rating</span>
                         )}
                       </td>
                       <td style={{ textAlign: 'right' }}>
@@ -442,7 +328,7 @@ export const MonthlyReportsView = ({
                                 style={{ padding: '5px 10px', fontSize: '0.76rem', borderColor: '#cbd5e1', color: '#0f172a' }}
                               >
                                 {report.status === 'draft' ? <Edit3 size={13} /> : <Eye size={13} />}
-                                {report.status === 'draft' ? 'Review / Edit' : 'View'}
+                                {report.status === 'draft' ? 'Rate / Edit' : 'View'}
                               </button>
                               {report.status === 'draft' && (
                                 <button

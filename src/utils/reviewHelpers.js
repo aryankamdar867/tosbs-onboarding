@@ -13,6 +13,7 @@ const AUTHORIZED_LEAD_ROLES = new Set([
   'lead_ruchi',
   'lead_riya',
   'lead_hr',
+  'hr',
   'admin'
 ]);
 

@@ -4545,7 +4545,7 @@ const loadReimbursements = async (empId) => {
             {
               employee_id: updated.employee_id,
               title: isComp ? `✅ Compliance Approved — ${updated.title}` : `✅ Deliverable Approved — ${updated.title}`,
-              message: `Your deliverable was reviewed and approved by ${reviewerName}. Status is now Completed and eligible for Scorecard evaluation.`,
+              message: `Your deliverable was reviewed and approved by ${reviewerName}. Status is now Completed and will be reflected on your Monthly Performance Report Card.`,
               category: isComp ? 'compliance' : 'tasks',
               event_type: isComp ? NOTIFICATION_EVENTS.COMPLIANCE_APPROVED : NOTIFICATION_EVENTS.TASK_APPROVED,
               dedupe_key: `approve_${updated.id}_sub${subNum}`,
@@ -5012,15 +5012,36 @@ const loadReimbursements = async (empId) => {
       throw new Error('Unauthorized or report already finalized.');
     }
     const now = new Date().toISOString();
-    const updated = {
+    const { monthlyRating, ...restFeedback } = feedbackFields || {};
+    const emp = employees.find(e => e.id === report.employee_id) || {
+      id: report.employee_id,
+      full_name: report.employee_name,
+      position: report.employee_position
+    };
+    const prevMonthStr = getPreviousMonthStr(report.month);
+    const prevReport =
+      monthlyReports.find(r => r.employee_id === emp.id && r.month === prevMonthStr) ||
+      computeMonthlyEmployeeReport({ employee: emp, monthStr: prevMonthStr, tasks: performanceTasks });
+
+    const mergedReport = {
       ...report,
+      monthly_evaluation: monthlyRating !== undefined ? monthlyRating : (report.monthly_evaluation || null),
       feedback: {
         ...(report.feedback || {}),
-        ...feedbackFields,
+        ...restFeedback,
         updated_by: actor?.name || 'Lead / HR Admin',
         updated_at: now
       }
     };
+    const updated = computeMonthlyEmployeeReport({
+      employee: emp,
+      monthStr: report.month,
+      tasks: performanceTasks,
+      previousReport: prevReport,
+      generatedBy: report.generated_by || actor?.name || 'Lead / HR Admin',
+      generationMode: report.generation_mode || 'manual',
+      existingReport: mergedReport
+    });
     const saved = await upsertMonthlyReportDoc(updated);
     setMonthlyReports(prev => prev.map(r => (r.employee_id === saved.employee_id && r.month === saved.month ? saved : r)));
     setSelectedMonthlyReport(prev => (prev?.report_id === saved.report_id ? saved : prev));
@@ -5031,8 +5052,8 @@ const loadReimbursements = async (empId) => {
         supabase,
         {
           employee_id: null,
-          title: `📝 Lead Feedback Added — ${saved.employee_name} (${saved.month_label})`,
-          message: `${actor?.name || 'Lead'} updated feedback and recommendations on ${saved.employee_name}'s ${saved.month_label} report card.`,
+          title: `📝 Monthly Rating & Feedback Saved — ${saved.employee_name} (${saved.month_label})`,
+          message: `${actor?.name || 'Lead'} updated monthly evaluation & feedback on ${saved.employee_name}'s ${saved.month_label} report card.`,
           category: 'reports',
           event_type: NOTIFICATION_EVENTS.MONTHLY_REPORT_FEEDBACK_ADDED,
           dedupe_key: `mr_fb_${saved.report_id}_${now.slice(0, 16)}`,
@@ -5054,6 +5075,7 @@ const loadReimbursements = async (empId) => {
     if (!canFinalizeMonthlyReport(actor, report, performanceTasks)) {
       throw new Error('Unauthorized or report already finalized.');
     }
+    const { monthlyRating, ...restFeedback } = feedbackFields || {};
     const emp = employees.find(e => e.id === report.employee_id) || {
       id: report.employee_id,
       full_name: report.employee_name,
@@ -5073,9 +5095,10 @@ const loadReimbursements = async (empId) => {
       generationMode: report.generation_mode || 'manual',
       existingReport: {
         ...report,
+        monthly_evaluation: monthlyRating !== undefined ? monthlyRating : (report.monthly_evaluation || null),
         feedback: {
           ...(report.feedback || {}),
-          ...feedbackFields,
+          ...restFeedback,
           updated_by: actor?.name || 'Lead / HR Admin',
           updated_at: new Date().toISOString()
         }
@@ -5094,6 +5117,7 @@ const loadReimbursements = async (empId) => {
     }
 
     const now = new Date().toISOString();
+    const { monthlyRating, ...restFeedback } = feedbackFields || {};
     const emp = employees.find(e => e.id === report.employee_id) || {
       id: report.employee_id,
       full_name: report.employee_name,
@@ -5106,9 +5130,10 @@ const loadReimbursements = async (empId) => {
 
     const mergedExisting = {
       ...report,
+      monthly_evaluation: monthlyRating !== undefined ? monthlyRating : (report.monthly_evaluation || null),
       feedback: {
         ...(report.feedback || {}),
-        ...(feedbackFields || {}),
+        ...restFeedback,
         updated_by: actor?.name || 'Lead / HR Admin',
         updated_at: now
       }
@@ -5276,91 +5301,104 @@ const loadReimbursements = async (empId) => {
     let linkedTaskId = existingTask?.id || payload.existingEntry?.linked_task_id || null;
     let linkedTaskDocId = existingTask?.doc_id || null;
 
-    const assignedEmp = employees.find(e => e.id === payload.assigned_employee_id);
+    const targetAssigneeIds = Array.isArray(payload.assigned_employee_ids) && payload.assigned_employee_ids.length > 0
+      ? Array.from(new Set(payload.assigned_employee_ids.filter(Boolean)))
+      : payload.assigned_employee_id
+      ? [payload.assigned_employee_id]
+      : [];
 
-    // 1. Create or update linked task safely (NEVER creating duplicates on edit)
-    if (payload.should_create_task && !existingTask && payload.assigned_employee_id) {
-      const newTaskId = `task_${Date.now()}`;
-      const newTaskPayload = {
-        id: newTaskId,
-        employee_id: payload.assigned_employee_id,
-        employee_name: assignedEmp?.full_name || 'Employee',
-        employee_code: assignedEmp?.short_code || 'TOSBS',
-        employee_position: assignedEmp?.position || 'Associate',
-        title: payload.compliance_name,
-        category: payload.category,
-        priority: payload.priority || 'High',
-        due_date: payload.internal_target_date || payload.statutory_due_date,
-        description: payload.description || `${payload.category}${payload.subcategory ? ' — ' + payload.subcategory : ''} for ${payload.client_name}`,
-        estimated_hours: payload.estimated_hours || '6',
-        assigned_by: payload.reviewing_lead || leadUser?.name || 'Task Lead',
-        assigned_at: now,
-        status: 'assigned',
-        submission_notes: '',
-        deliverable_url: '',
-        submitted_at: null,
-        completed_at: null,
-        scorecard: null,
-        client_delay: null,
-        is_compliance: true,
-        compliance: {
-          calendar_entry_id: calId,
-          client_name: payload.client_name,
+    // 1. Create or update linked task(s) safely (supports 1 or multiple assignees on creation)
+    if (payload.should_create_task && !existingTask && targetAssigneeIds.length > 0) {
+      const baseCompTs = Date.now();
+      for (let idx = 0; idx < targetAssigneeIds.length; idx += 1) {
+        const targetEmpId = targetAssigneeIds[idx];
+        const assignedEmp = employees.find(e => e.id === targetEmpId);
+        const newTaskId = targetAssigneeIds.length === 1
+          ? `task_${baseCompTs}`
+          : `task_${baseCompTs}_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`;
+        const newTaskPayload = {
+          id: newTaskId,
+          employee_id: targetEmpId,
+          employee_name: assignedEmp?.full_name || 'Employee',
+          employee_code: resolveEmployeeCode(assignedEmp) || assignedEmp?.short_code || 'TOSBS',
+          employee_position: assignedEmp?.position || 'Associate',
+          title: payload.compliance_name,
           category: payload.category,
-          subcategory: payload.subcategory,
-          financial_year: payload.financial_year,
-          assessment_year: payload.assessment_year,
-          statutory_due_date: payload.statutory_due_date,
-          statutory_date_source: payload.statutory_date_source || 'manual',
-          statutory_source_ref: payload.statutory_source_ref || '',
-          internal_target_date: payload.internal_target_date,
-          reviewing_lead: payload.reviewing_lead || leadUser?.name || 'Task Lead',
-          required_docs_checklist: payload.required_docs_checklist || [],
-          deadline_history: payload.deadline_history || [],
-          reminder_log: { sent_keys: [], overdue_count: 0, last_overdue_date: null },
-          created_by: payload.modifier_name,
-          created_at: now
-        },
-        updated_at: now
-      };
+          priority: payload.priority || 'High',
+          due_date: payload.internal_target_date || payload.statutory_due_date,
+          description: payload.description || `${payload.category}${payload.subcategory ? ' — ' + payload.subcategory : ''} for ${payload.client_name}`,
+          estimated_hours: payload.estimated_hours || '6',
+          assigned_by: payload.reviewing_lead || leadUser?.name || 'Task Lead',
+          assigned_at: now,
+          status: 'assigned',
+          submission_notes: '',
+          deliverable_url: '',
+          submitted_at: null,
+          completed_at: null,
+          scorecard: null,
+          client_delay: null,
+          is_compliance: true,
+          compliance: {
+            calendar_entry_id: calId,
+            client_name: payload.client_name,
+            category: payload.category,
+            subcategory: payload.subcategory,
+            financial_year: payload.financial_year,
+            assessment_year: payload.assessment_year,
+            statutory_due_date: payload.statutory_due_date,
+            statutory_date_source: payload.statutory_date_source || 'manual',
+            statutory_source_ref: payload.statutory_source_ref || '',
+            internal_target_date: payload.internal_target_date,
+            reviewing_lead: payload.reviewing_lead || leadUser?.name || 'Task Lead',
+            required_docs_checklist: payload.required_docs_checklist || [],
+            deadline_history: payload.deadline_history || [],
+            reminder_log: { sent_keys: [], overdue_count: 0, last_overdue_date: null },
+            created_by: payload.modifier_name,
+            created_at: now
+          },
+          updated_at: now
+        };
 
-      const { data: taskInsData, error: taskInsErr } = await supabase
-        .from('employee_documents')
-        .insert([{
-          employee_id: payload.assigned_employee_id,
-          document_type: 'performance_task',
-          file_name: `TOSBS_Task_${newTaskId}.json`,
-          file_url: JSON.stringify(newTaskPayload),
-          uploaded_at: now
-        }])
-        .select();
+        const { data: taskInsData, error: taskInsErr } = await supabase
+          .from('employee_documents')
+          .insert([{
+            employee_id: targetEmpId,
+            document_type: 'performance_task',
+            file_name: `TOSBS_Task_${newTaskId}.json`,
+            file_url: JSON.stringify(newTaskPayload),
+            uploaded_at: now
+          }])
+          .select();
 
-      if (taskInsErr) throw taskInsErr;
-      linkedTaskId = newTaskId;
-      linkedTaskDocId = taskInsData?.[0]?.id || null;
+        if (taskInsErr) throw taskInsErr;
+        if (idx === 0) {
+          linkedTaskId = newTaskId;
+          linkedTaskDocId = taskInsData?.[0]?.id || null;
+        }
 
-      // Notify assigned employee (if enabled)
-      if (complianceConfig?.reminder_settings?.notify_on_assignment !== false) {
-        try {
-          await dispatchNotification(
-            supabase,
-            {
-              employee_id: payload.assigned_employee_id,
-              title: `📌 New Compliance Task Assigned — ${payload.compliance_name}`,
-              message: `"${payload.compliance_name}" (${payload.category}${payload.subcategory ? ' / ' + payload.subcategory : ''}). Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.`,
-              category: 'compliance',
-              event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
-              dedupe_key: `comp_assign_${newTaskId}`,
-              target_type: 'compliance',
-              target_id: newTaskId,
-              target_lead: payload.reviewing_lead || 'Lead',
-              recipient_scope: 'employee',
-              created_at: now
-            },
-            { existingNotifications: allSystemNotifications }
-          );
-        } catch (ne) {
-          console.error('Failed to notify employee of new compliance task:', ne);
+        // Notify assigned employee (if enabled)
+        if (complianceConfig?.reminder_settings?.notify_on_assignment !== false) {
+          try {
+            await dispatchNotification(
+              supabase,
+              {
+                employee_id: targetEmpId,
+                title: `📌 New Compliance Task Assigned — ${payload.compliance_name}`,
+                message: `"${payload.compliance_name}" (${payload.category}${payload.subcategory ? ' / ' + payload.subcategory : ''}). Statutory Due: ${formatDisplayDate(payload.statutory_due_date)} | Internal Target: ${formatDisplayDate(payload.internal_target_date)}.`,
+                category: 'compliance',
+                event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
+                dedupe_key: `comp_assign_${newTaskId}`,
+                target_type: 'compliance',
+                target_id: newTaskId,
+                target_lead: payload.reviewing_lead || 'Lead',
+                recipient_scope: 'employee',
+                created_at: now
+              },
+              { existingNotifications: allSystemNotifications }
+            );
+          } catch (ne) {
+            console.error('Failed to notify employee of new compliance task:', ne);
+          }
         }
       }
     } else if (existingTask && existingTask.doc_id) {
@@ -10087,14 +10125,13 @@ const loadReimbursements = async (empId) => {
                 performanceTasks={performanceTasks}
                 employees={employees}
                 monthlyReports={monthlyReports}
-                monthlyReportsLoading={monthlyReportsLoading}
-                onGenerateMonthlyReport={(emp, mStr) => handleGenerateMonthlyReport(emp, mStr, { mode: 'manual' })}
-                onGenerateAllMonthlyReports={handleGenerateAllMonthlyReports}
-                onRunAutoMonthEndReports={() => handleRunAutoMonthEndReports({ silent: false })}
+                loading={monthlyReportsLoading}
+                onGenerateSingleReport={(emp, mStr) => handleGenerateMonthlyReport(emp, mStr, { mode: 'manual' })}
+                onGenerateAllForMonth={handleGenerateAllMonthlyReports}
+                onRunAutoMonthEnd={() => handleRunAutoMonthEndReports({ silent: false })}
                 onOpenReportModal={(rep) => handleOpenMonthlyReportModal(rep, false)}
                 onDownloadReportPdf={(rep) => handleOpenMonthlyReportModal(rep, true)}
                 onFinalizeReport={handleFinalizeMonthlyReport}
-                onRefreshReports={() => { loadMonthlyReports(); loadPerformanceData(); }}
               />
             )}
 
@@ -12301,12 +12338,7 @@ const loadReimbursements = async (empId) => {
               const blockedClientDocs = myTasks.filter(t => t.status === 'waiting_client_docs').length;
               const awaitingReviewCount = myTasks.filter(t => REVIEWABLE_STATUSES.includes(t.status)).length;
               const reworkCount = myTasks.filter(t => t.status === 'rework_required').length;
-              const completedWithScorecard = myTasks.filter(t => t.status === 'completed' && t.scorecard).length;
-
-              const evaluatedList = myTasks.filter(t => t.scorecard && t.scorecard.percentage != null);
-              const myAvgScore = evaluatedList.length > 0
-                ? Math.round(evaluatedList.reduce((acc, t) => acc + Number(t.scorecard.percentage || 0), 0) / evaluatedList.length)
-                : 0;
+              const completedTasksCount = myTasks.filter(t => t.status === 'completed').length;
 
               const todayISTStr = getTodayISTString();
               const myComplianceTasks = myTasks
@@ -12324,6 +12356,17 @@ const loadReimbursements = async (empId) => {
               const myFinalizedReports = (monthlyReports || [])
                 .filter(r => r.employee_id === activeEmployee.id && r.status === 'finalized')
                 .sort((a, b) => (b.month || '').localeCompare(a.month || ''));
+
+              const evaluatedList = myTasks.filter(t => t.scorecard && t.scorecard.percentage != null);
+              const ratedFinalizedReports = myFinalizedReports.filter(
+                r => r?.scorecard_metrics?.has_data && r.scorecard_metrics.overall_percentage != null
+              );
+              const hasEmployeeRatingData = ratedFinalizedReports.length > 0 || evaluatedList.length > 0;
+              const myAvgScore = ratedFinalizedReports.length > 0
+                ? Math.round(ratedFinalizedReports.reduce((acc, r) => acc + Number(r.scorecard_metrics.overall_percentage || 0), 0) / ratedFinalizedReports.length)
+                : evaluatedList.length > 0
+                ? Math.round(evaluatedList.reduce((acc, t) => acc + Number(t.scorecard.percentage || 0), 0) / evaluatedList.length)
+                : 0;
 
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
@@ -12411,14 +12454,14 @@ const loadReimbursements = async (empId) => {
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Scorecards Issued</p>
-                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#059669' }}>{completedWithScorecard}</h3>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Approved / Completed</p>
+                      <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#059669' }}>{completedTasksCount}</h3>
                     </div>
 
                     <div className="glass-card" style={{ padding: '1.25rem' }}>
-                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Average Rating</p>
+                      <p style={{ margin: 0, fontSize: '0.75rem', color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: 600 }}>Monthly Rating Avg</p>
                       <h3 style={{ margin: '4px 0 0', fontSize: '1.75rem', fontWeight: 800, color: '#b45309' }}>
-                        {evaluatedList.length > 0 ? `${myAvgScore}%` : '—'}
+                        {hasEmployeeRatingData ? `${myAvgScore}%` : '—'}
                       </h3>
                     </div>
                   </div>
@@ -12476,17 +12519,19 @@ const loadReimbursements = async (empId) => {
 
                               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', padding: '8px', backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '0.76rem' }}>
                                 <div>
-                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Grade</div>
-                                  <div style={{ fontWeight: 800, color: '#0f172a' }}>{rep.scorecard_metrics?.grade || 'Insufficient Data'}</div>
-                                </div>
-                                <div>
                                   <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Completed</div>
                                   <div style={{ fontWeight: 800, color: '#059669' }}>{rep.task_metrics?.completed_during_month ?? 0}</div>
                                 </div>
                                 <div>
-                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Avg Rating</div>
+                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Assigned</div>
+                                  <div style={{ fontWeight: 800, color: '#0f172a' }}>{rep.task_metrics?.assigned_during_month ?? 0}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: '#64748b', fontSize: '0.68rem', fontWeight: 600 }}>Monthly Rating</div>
                                   <div style={{ fontWeight: 800, color: '#b45309' }}>
-                                    {rep.scorecard_metrics?.overall_percentage != null ? `${rep.scorecard_metrics.overall_percentage}%` : '—'}
+                                    {rep.scorecard_metrics?.has_data && rep.scorecard_metrics?.overall_percentage != null
+                                      ? `${rep.scorecard_metrics.overall_percentage}%`
+                                      : '—'}
                                   </div>
                                 </div>
                               </div>

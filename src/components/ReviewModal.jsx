@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   X, CheckCircle2, AlertTriangle, RotateCcw, Clock, History,
-  Plus, Trash2, Send, Award, UserCheck, ExternalLink, ShieldAlert
+  Plus, Trash2, Send, UserCheck, ExternalLink, ShieldAlert
 } from 'lucide-react';
 import {
   AUTHORIZED_REVIEWER_NAMES,
@@ -504,7 +504,10 @@ export const ReviewModal = ({
                     onChange={(e) => setApprovalComments(e.target.value)}
                     style={inputStyle}
                   />
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.65rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.65rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.76rem', color: '#047857', fontWeight: 600 }}>
+                      Note: Employee work ratings are completed monthly on the Monthly Performance Report Card.
+                    </span>
                     <button
                       type="button"
                       disabled={isSubmitting}
@@ -524,15 +527,6 @@ export const ReviewModal = ({
                       }}
                     >
                       <CheckCircle2 size={16} /> Approve & Mark Completed
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => handleApproveClick(true)}
-                      className="btn btn-primary"
-                      style={{ padding: '0.55rem 1.1rem', fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: '6px' }}
-                    >
-                      <Award size={16} /> Approve & Issue Scorecard
                     </button>
                   </div>
                 </div>

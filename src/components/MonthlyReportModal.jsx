@@ -4,6 +4,9 @@ import {
 } from 'lucide-react';
 import MonthlyReportDocument from './MonthlyReportDocument';
 import {
+  SCORECARD_PILLARS,
+  getScorecardGradeInfo,
+  buildMonthlyEvaluationPayload,
   canFinalizeMonthlyReport,
   canAcknowledgeMonthlyReport,
   canManageMonthlyReports
@@ -30,6 +33,19 @@ export const MonthlyReportModal = ({
   const [strengths, setStrengths] = useState(report?.feedback?.strengths || '');
   const [improvements, setImprovements] = useState(report?.feedback?.areas_for_improvement || '');
   const [recommendations, setRecommendations] = useState(report?.feedback?.lead_recommendations || '');
+  const [includeMonthlyRating, setIncludeMonthlyRating] = useState(
+    Boolean(report?.monthly_evaluation?.ratings || report?.scorecard_metrics?.source === 'monthly_evaluation')
+  );
+  const [monthlyRatings, setMonthlyRatings] = useState(() => {
+    const src = report?.monthly_evaluation?.ratings || report?.scorecard_metrics?.pillar_averages || {};
+    return {
+      quality: src.quality ?? 8,
+      timeliness: src.timeliness ?? 8,
+      efficiency: src.efficiency ?? 8,
+      problem_solving: src.problem_solving ?? 8,
+      communication: src.communication ?? 8
+    };
+  });
   const [ackComment, setAckComment] = useState(report?.employee_acknowledgement?.employee_comment || '');
   const [isEditingFeedback, setIsEditingFeedback] = useState(false);
   const [isWorking, setIsWorking] = useState(false);
@@ -76,8 +92,37 @@ export const MonthlyReportModal = ({
   const canAck = canAcknowledgeMonthlyReport(currentUser, report);
   const alreadyAcked = Boolean(report.employee_acknowledgement?.acknowledged);
 
+  const buildRatingArg = () => {
+    if (!includeMonthlyRating) return report?.monthly_evaluation || null;
+    return buildMonthlyEvaluationPayload({
+      ratings: monthlyRatings,
+      evaluatedBy: currentUser?.name || currentUser?.full_name || report?.reporting_lead || 'Task Lead',
+      evaluatorRole: currentUser?.role || 'lead',
+      evaluatedAt: new Date().toISOString()
+    });
+  };
+
+  const previewEval = includeMonthlyRating ? buildRatingArg() : report?.monthly_evaluation || null;
+  const previewScorecardMetrics = previewEval
+    ? {
+        ...(report.scorecard_metrics || {}),
+        scorecards_issued: 1,
+        has_data: true,
+        source: 'monthly_evaluation',
+        pillar_averages: previewEval.ratings,
+        overall_average_score: previewEval.total_score,
+        overall_percentage: previewEval.percentage,
+        grade: previewEval.grade,
+        grade_label: previewEval.grade_label,
+        evaluated_by: previewEval.evaluated_by,
+        evaluated_at: previewEval.evaluated_at
+      }
+    : report.scorecard_metrics;
+
   const livePreviewReport = {
     ...report,
+    monthly_evaluation: previewEval,
+    scorecard_metrics: previewScorecardMetrics,
     feedback: {
       ...(report.feedback || {}),
       strengths,
@@ -95,10 +140,11 @@ export const MonthlyReportModal = ({
       await onSaveDraftFeedback(report, {
         strengths: strengths.trim(),
         areas_for_improvement: improvements.trim(),
-        lead_recommendations: recommendations.trim()
+        lead_recommendations: recommendations.trim(),
+        monthlyRating: buildRatingArg()
       });
       setIsEditingFeedback(false);
-      setSuccessMsg('Draft feedback saved.');
+      setSuccessMsg('Monthly rating & draft feedback saved.');
       setTimeout(() => setSuccessMsg(''), 2500);
     } catch (err) {
       setErrorMsg(err.message || 'Failed to save draft feedback.');
@@ -116,7 +162,8 @@ export const MonthlyReportModal = ({
       await onRecalculateDraft(report, {
         strengths: strengths.trim(),
         areas_for_improvement: improvements.trim(),
-        lead_recommendations: recommendations.trim()
+        lead_recommendations: recommendations.trim(),
+        monthlyRating: buildRatingArg()
       });
       setSuccessMsg('Draft metrics recalculated from latest task history.');
       setTimeout(() => setSuccessMsg(''), 2500);
@@ -131,7 +178,7 @@ export const MonthlyReportModal = ({
     if (!canFinalize) return;
     if (
       !window.confirm(
-        `Finalize Monthly Performance Report for ${report.employee_name} (${report.month_label || report.month})? Once finalized, the metrics and feedback snapshot will be locked and made visible to the employee.`
+        `Finalize Monthly Performance Report for ${report.employee_name} (${report.month_label || report.month})? Once finalized, the monthly rating, metrics, and feedback snapshot will be locked and made visible to the employee.`
       )
     ) {
       return;
@@ -143,7 +190,8 @@ export const MonthlyReportModal = ({
       await onFinalizeReport(report, {
         strengths: strengths.trim(),
         areas_for_improvement: improvements.trim(),
-        lead_recommendations: recommendations.trim()
+        lead_recommendations: recommendations.trim(),
+        monthlyRating: buildRatingArg()
       });
       setIsEditingFeedback(false);
       setSuccessMsg('Monthly report finalized and published.');
@@ -290,7 +338,7 @@ export const MonthlyReportModal = ({
                 className="btn btn-secondary"
                 style={{ padding: '6px 12px', fontSize: '0.8rem', color: '#0f172a', borderColor: '#cbd5e1' }}
               >
-                <Edit3 size={14} /> {isEditingFeedback ? 'Close Editor' : 'Edit Lead Feedback'}
+                <Edit3 size={14} /> {isEditingFeedback ? 'Close Editor' : 'Rate & Edit Feedback'}
               </button>
               <button
                 type="button"
@@ -368,7 +416,41 @@ export const MonthlyReportModal = ({
           </div>
         )}
 
-        {/* Lead Feedback Editor (Drafts Only) */}
+        {/* Prompt when Monthly Rating is pending on Draft */}
+        {isAuthorizedManager && !isFinalized && !isEditingFeedback && canFinalize && !previewScorecardMetrics?.has_data && (
+          <div
+            className="no-print"
+            style={{
+              padding: '0.85rem 1.15rem',
+              marginBottom: '1rem',
+              borderRadius: '10px',
+              backgroundColor: '#fffbeb',
+              border: '1px solid #fde68a',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.75rem'
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', color: '#92400e', fontWeight: 600 }}>
+              Monthly work rating has not been added yet. Rate the employee&apos;s monthly work before finalizing if needed.
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setIncludeMonthlyRating(true);
+                setIsEditingFeedback(true);
+              }}
+              className="btn btn-primary"
+              style={{ padding: '6px 14px', fontSize: '0.8rem' }}
+            >
+              <Edit3 size={14} /> Rate Monthly Work Now
+            </button>
+          </div>
+        )}
+
+        {/* Lead Monthly 5-Pillar Rating & Feedback Editor (Drafts Only) */}
         {isAuthorizedManager && !isFinalized && isEditingFeedback && canFinalize && (
           <div
             className="no-print"
@@ -383,6 +465,66 @@ export const MonthlyReportModal = ({
               gap: '0.85rem'
             }}
           >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', paddingBottom: '0.65rem', borderBottom: '1px solid #e2e8f0' }}>
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#0f172a' }}>
+                  Monthly Performance Rating (5-Pillar / 50-Point Scale)
+                </div>
+                <div style={{ fontSize: '0.76rem', color: '#64748b' }}>
+                  Evaluate overall monthly work across all completed &amp; active tasks. Verified client-delay hours are excluded from timeliness penalties.
+                </div>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={includeMonthlyRating}
+                  onChange={(e) => setIncludeMonthlyRating(e.target.checked)}
+                />
+                Include 5-Pillar Monthly Rating
+              </label>
+            </div>
+
+            {includeMonthlyRating && (() => {
+              const evalSummary = buildMonthlyEvaluationPayload({ ratings: monthlyRatings });
+              const evalGrade = getScorecardGradeInfo(evalSummary.percentage);
+              return (
+                <div style={{ padding: '0.85rem', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.65rem' }}>
+                    {SCORECARD_PILLARS.map((pillar) => {
+                      const val = Number(monthlyRatings[pillar.key] ?? 0);
+                      return (
+                        <div key={pillar.key} style={{ backgroundColor: '#ffffff', padding: '0.6rem 0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                            <label style={{ fontSize: '0.76rem', fontWeight: 700, color: '#334155' }}>{pillar.label}</label>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#c8922a' }}>{val} / {pillar.max}</span>
+                          </div>
+                          <input
+                            type="range"
+                            min="0"
+                            max={pillar.max}
+                            step="0.5"
+                            value={val}
+                            onChange={(e) =>
+                              setMonthlyRatings(prev => ({ ...prev, [pillar.key]: Number(e.target.value) }))
+                            }
+                            style={{ width: '100%', accentColor: '#c8922a' }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', padding: '0.55rem 0.75rem', borderRadius: '8px', backgroundColor: evalGrade.bg, border: `1px solid ${evalGrade.color}` }}>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 800, color: evalGrade.color }}>
+                      {evalSummary.grade} — {evalSummary.grade_label}
+                    </span>
+                    <span style={{ fontSize: '0.86rem', fontWeight: 800, color: '#0f172a' }}>
+                      {evalSummary.total_score} / 50 ({evalSummary.percentage}%)
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
+
             <div style={{ fontWeight: 800, fontSize: '0.9rem', color: '#0f172a' }}>
               Written Lead Feedback & Recommendations (Saved into Draft)
             </div>
@@ -427,7 +569,7 @@ export const MonthlyReportModal = ({
                 className="btn btn-primary"
                 style={{ padding: '6px 14px', fontSize: '0.82rem' }}
               >
-                <Save size={14} /> Save Draft Feedback
+                <Save size={14} /> Save Monthly Rating & Feedback
               </button>
             </div>
           </div>

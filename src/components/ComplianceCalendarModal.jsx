@@ -10,6 +10,7 @@ import {
   formatDisplayDate
 } from '../utils/complianceHelpers';
 import WorkloadAssignmentBanner from './WorkloadAssignmentBanner';
+import { isEmployeeEligibleForAttendanceSheet } from '../utils/accountStatus';
 
 /**
  * ComplianceCalendarModal
@@ -64,11 +65,18 @@ export const ComplianceCalendarModal = ({
   const [changeRef, setChangeRef] = useState('');
   const [confirmSyncTaskDeadlines, setConfirmSyncTaskDeadlines] = useState(false);
 
-  // Task Assignment Fields
+  // Task Assignment Fields (supports 1 or multiple employees on creation)
+  const assignableEmployees = (employees || []).filter(
+    (emp) => isEmployeeEligibleForAttendanceSheet(emp) || emp?.id === entry?.assigned_employee_id || emp?.id === existingTask?.employee_id
+  );
   const [createLinkedTask, setCreateLinkedTask] = useState(!isEditMode); // default true on create; on edit, only if unlinked and checked
   const [assignedEmployeeId, setAssignedEmployeeId] = useState(
-    entry?.assigned_employee_id || existingTask?.employee_id || (employees[0]?.id || '')
+    entry?.assigned_employee_id || existingTask?.employee_id || (assignableEmployees[0]?.id || '')
   );
+  const [assignedEmployeeIds, setAssignedEmployeeIds] = useState(() => {
+    const initialId = entry?.assigned_employee_id || existingTask?.employee_id || assignableEmployees[0]?.id;
+    return initialId ? [initialId] : [];
+  });
   const [reviewingLead, setReviewingLead] = useState(
     entry?.reviewing_lead || existingTask?.assigned_by || currentUser?.name || 'Ruchi'
   );
@@ -143,8 +151,11 @@ export const ComplianceCalendarModal = ({
     }
 
     const shouldCreateTaskNow = !hasLinkedTask && createLinkedTask;
-    if (shouldCreateTaskNow && !assignedEmployeeId) {
-      setErrorMsg('Please select an employee to assign the compliance task, or uncheck task creation.');
+    const selectedEmpIdsList = hasLinkedTask
+      ? (assignedEmployeeId ? [assignedEmployeeId] : [])
+      : Array.from(new Set(assignedEmployeeIds.filter(Boolean)));
+    if (shouldCreateTaskNow && selectedEmpIdsList.length === 0) {
+      setErrorMsg('Please select at least one employee to assign the compliance task, or uncheck task creation.');
       return;
     }
 
@@ -223,7 +234,8 @@ export const ComplianceCalendarModal = ({
         statutory_source_ref: statutorySourceRef.trim(),
         internal_target_date: internalTargetDate,
         reviewing_lead: reviewingLead,
-        assigned_employee_id: assignedEmployeeId,
+        assigned_employee_id: selectedEmpIdsList[0] || assignedEmployeeId,
+        assigned_employee_ids: selectedEmpIdsList,
         priority,
         estimated_hours: estimatedHours,
         description: description.trim(),
@@ -640,20 +652,56 @@ export const ComplianceCalendarModal = ({
                   <>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
                       <div>
-                        <label style={labelStyle}>Assigned Employee *</label>
-                        <select
-                          value={assignedEmployeeId}
-                          onChange={(e) => setAssignedEmployeeId(e.target.value)}
-                          disabled={hasLinkedTask}
-                          style={{ ...inputStyle, opacity: hasLinkedTask ? 0.7 : 1 }}
-                        >
-                          <option value="">— Select Employee —</option>
-                          {employees.map(emp => (
-                            <option key={emp.id} value={emp.id}>
-                              {emp.full_name} ({emp.short_code || 'EMP'})
-                            </option>
-                          ))}
-                        </select>
+                        <label style={labelStyle}>
+                          Assigned Employee(s) *{!hasLinkedTask && ` (${assignedEmployeeIds.length})`}
+                        </label>
+                        {hasLinkedTask ? (
+                          <select
+                            value={assignedEmployeeId}
+                            onChange={(e) => setAssignedEmployeeId(e.target.value)}
+                            disabled={hasLinkedTask}
+                            style={{ ...inputStyle, opacity: 0.7 }}
+                          >
+                            {assignableEmployees.map(emp => (
+                              <option key={emp.id} value={emp.id}>
+                                {emp.full_name} ({emp.short_code || 'EMP'})
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <div style={{
+                            maxHeight: '110px',
+                            overflowY: 'auto',
+                            border: '1px solid #cbd5e1',
+                            borderRadius: '8px',
+                            backgroundColor: '#ffffff',
+                            padding: '4px 6px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '3px'
+                          }}>
+                            {assignableEmployees.map(emp => {
+                              const checked = assignedEmployeeIds.includes(emp.id);
+                              return (
+                                <label key={emp.id} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', color: '#0f172a', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const on = e.target.checked;
+                                      setAssignedEmployeeIds(prev => {
+                                        const next = on ? Array.from(new Set([...prev, emp.id])) : prev.filter(id => id !== emp.id);
+                                        setAssignedEmployeeId(next[0] || '');
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                  <span>{emp.full_name}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <label style={labelStyle}>Reviewing Lead</label>

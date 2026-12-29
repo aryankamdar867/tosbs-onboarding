@@ -954,13 +954,15 @@ export const ComplianceCalendarView = ({
                             <Clock size={13} /> {eff.isBlockedClient ? 'Manage Delay' : 'Client Delay'}
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() => onOpenScorecardModal(item.linked_task, item.scorecard ? 'view' : 'evaluate')}
-                            style={{ padding: '5px 10px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', borderRadius: '7px', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
-                          >
-                            <Star size={13} /> {item.scorecard ? 'View Scorecard' : 'Evaluate'}
-                          </button>
+                          {item.scorecard && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenScorecardModal(item.linked_task, 'view')}
+                              style={{ padding: '5px 10px', backgroundColor: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', borderRadius: '7px', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}
+                            >
+                              <Star size={13} /> View Scorecard
+                            </button>
+                          )}
                         </>
                       )}
 

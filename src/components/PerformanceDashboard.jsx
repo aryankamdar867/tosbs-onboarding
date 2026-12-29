@@ -144,12 +144,16 @@ export const PerformanceDashboard = ({
   const myAwaitingCount = myTasksList.filter(t => REVIEWABLE_STATUSES.includes(t.status)).length;
   const myInProgCount = myTasksList.filter(t => t.status === 'in_progress').length;
   const myBlockedCount = myTasksList.filter(t => t.status === 'waiting_client_docs').length;
-  const myCompletedCount = myTasksList.filter(t => t.status === 'completed' && t.scorecard).length;
+  const myCompletedCount = myTasksList.filter(t => t.status === 'completed').length;
 
+  const myRatedReports = (monthlyReports || []).filter(r => r?.scorecard_metrics?.has_data && r.scorecard_metrics.overall_percentage != null);
   const myEvaluatedList = myTasksList.filter(t => t.scorecard && t.scorecard.percentage != null);
-  const myAvgScore = myEvaluatedList.length > 0
+  const myAvgScore = myRatedReports.length > 0
+    ? Math.round(myRatedReports.reduce((acc, r) => acc + Number(r.scorecard_metrics.overall_percentage || 0), 0) / myRatedReports.length)
+    : myEvaluatedList.length > 0
     ? Math.round(myEvaluatedList.reduce((acc, t) => acc + Number(t.scorecard.percentage || 0), 0) / myEvaluatedList.length)
     : 0;
+  const hasAnyRatingData = myRatedReports.length > 0 || myEvaluatedList.length > 0;
 
   const allScorecardsList = performanceTasks.filter(t => t.scorecard);
   const uniqueCategories = Array.from(new Set(performanceTasks.map(t => t.category || 'General'))).sort();
@@ -469,6 +473,7 @@ export const PerformanceDashboard = ({
             </span>
           </button>
 
+          {allScorecardsList.length > 0 && (
           <button
             onClick={() => setActiveTab('scorecards')}
             style={{
@@ -490,13 +495,12 @@ export const PerformanceDashboard = ({
             }}
           >
             <Award size={18} />
-            <span style={{ flex: 1 }}>Scorecards Archive</span>
-            {allScorecardsList.length > 0 && (
-              <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#047857' }}>
-                {allScorecardsList.length}
-              </span>
-            )}
+            <span style={{ flex: 1 }}>Legacy Scorecards</span>
+            <span style={{ fontSize: '0.7rem', fontWeight: 800, padding: '2px 7px', borderRadius: '10px', backgroundColor: '#d1fae5', color: '#047857' }}>
+              {allScorecardsList.length}
+            </span>
           </button>
+          )}
 
           {/* Quick Action Button */}
           <div style={{ marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9' }}>
@@ -843,7 +847,7 @@ export const PerformanceDashboard = ({
           <div className="glass-card" style={{ padding: '1.25rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Scorecards Issued</p>
+                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Approved / Completed</p>
                 <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: '#10b981' }}>{myCompletedCount}</h3>
               </div>
               <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(16,185,129,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
@@ -852,12 +856,17 @@ export const PerformanceDashboard = ({
             </div>
           </div>
 
-          <div className="glass-card" style={{ padding: '1.25rem' }}>
+          <div
+            className="glass-card"
+            style={{ padding: '1.25rem', cursor: 'pointer' }}
+            onClick={() => setActiveTab('monthly_reports')}
+            title="Ratings are entered monthly on Monthly Performance Report Cards"
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Avg Rating Awarded</p>
+                <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Monthly Avg Rating</p>
                 <h3 style={{ margin: '4px 0 0', fontSize: '1.8rem', fontWeight: 800, color: 'var(--color-orange)' }}>
-                  {myEvaluatedList.length > 0 ? `${myAvgScore}%` : '—'}
+                  {hasAnyRatingData ? `${myAvgScore}%` : '—'}
                 </h3>
               </div>
               <div style={{ width: '40px', height: '40px', borderRadius: '10px', backgroundColor: 'rgba(200,146,42,0.15)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-orange)' }}>
@@ -1745,44 +1754,16 @@ export const PerformanceDashboard = ({
                             </button>
                           )}
 
-                          {/* Prominent Scorecard Button for Lead (Unlocked on Approval) */}
-                          {isCompleted && !task.scorecard ? (
+                          {/* Legacy read-only scorecard button if a historical task already has one; ratings are now done monthly on Report Cards */}
+                          {task.scorecard && (
                             <button
                               type="button"
-                              onClick={() => onOpenScorecardModal(task, 'evaluate')}
-                              className="btn btn-primary"
-                              style={{
-                                padding: '5px 14px',
-                                fontSize: '0.8rem',
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '5px',
-                                backgroundColor: 'var(--color-orange)',
-                                color: '#000',
-                                fontWeight: 700
-                              }}
-                            >
-                              <Star size={14} /> Fill Scorecard
-                            </button>
-                          ) : task.scorecard ? (
-                            <button
-                              type="button"
-                              onClick={() => onOpenScorecardModal(task, 'evaluate')}
+                              onClick={() => onOpenScorecardModal(task, 'view')}
                               className="btn btn-secondary"
                               style={{ padding: '5px 10px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
-                              title="Edit Scorecard"
+                              title="View Historical Scorecard"
                             >
-                              <Edit3 size={13} /> Edit Scorecard
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onOpenScorecardModal(task, 'evaluate')}
-                              className="btn btn-secondary"
-                              style={{ padding: '5px 10px', fontSize: '0.76rem', display: 'flex', alignItems: 'center', gap: '4px', opacity: 0.72 }}
-                              title="Final Scorecard requires Lead Review approval first"
-                            >
-                              <Star size={13} /> Scorecard Locked
+                              <Eye size={13} /> View Scorecard
                             </button>
                           )}
 

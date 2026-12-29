@@ -12,6 +12,8 @@ import {
   dispatchNotification
 } from '../utils/notificationHelpers';
 import WorkloadAssignmentBanner from './WorkloadAssignmentBanner';
+import { isEmployeeEligibleForAttendanceSheet } from '../utils/accountStatus';
+import { resolveEmployeeCode } from '../utils/letterHelpers';
 
 export const TaskModal = ({
   isOpen,
@@ -29,8 +31,19 @@ export const TaskModal = ({
   const isSubmitMode = mode === 'submit';
   const isEditMode = mode === 'edit';
 
-  // Form State for Create/Edit
-  const [selectedEmpId, setSelectedEmpId] = useState(task?.employee_id || (employees[0]?.id || ''));
+  const assignableEmployees = (employees || []).filter(
+    (emp) => isEmployeeEligibleForAttendanceSheet(emp) || emp?.id === task?.employee_id
+  );
+
+  // Form State for Create (single OR multi-assignee) / Edit (single assignee)
+  const [selectedEmpId, setSelectedEmpId] = useState(
+    task?.employee_id || (assignableEmployees[0]?.id || '')
+  );
+  const [selectedEmpIds, setSelectedEmpIds] = useState(() => {
+    if (task?.employee_id) return [task.employee_id];
+    return assignableEmployees[0]?.id ? [assignableEmployees[0].id] : [];
+  });
+  const [assigneeSearch, setAssigneeSearch] = useState('');
   const [title, setTitle] = useState(task?.title || '');
   const [category, setCategory] = useState(task?.category || 'Operations');
   const [priority, setPriority] = useState(task?.priority || 'High');
@@ -62,15 +75,20 @@ export const TaskModal = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  // Handle Create or Edit Task by Ruchi
+  // Handle Create (one or multiple employees) or Edit Task
   const handleSaveTask = async (e) => {
     e.preventDefault();
     if (!title.trim()) {
       setErrorMsg('Please enter a task title.');
       return;
     }
-    if (!selectedEmpId) {
-      setErrorMsg('Please select an employee to assign this task.');
+
+    const targetIds = isEditMode
+      ? (selectedEmpId ? [selectedEmpId] : [])
+      : Array.from(new Set(selectedEmpIds.filter(Boolean)));
+
+    if (targetIds.length === 0) {
+      setErrorMsg('Please select at least one employee to assign this task.');
       return;
     }
 
@@ -79,136 +97,153 @@ export const TaskModal = ({
     setSuccessMsg('');
 
     try {
-      const selectedEmp = employees.find(emp => emp.id === selectedEmpId);
-      const taskId = task?.id || `task_${Date.now()}`;
       const now = new Date().toISOString();
+      const baseTs = Date.now();
+      const savedPayloads = [];
 
-      const preservedCompliance = task?.compliance
-        ? {
-            ...task.compliance,
-            internal_target_date: dueDate || task.compliance.internal_target_date,
-            reviewing_lead: reviewerName.trim() || task.compliance.reviewing_lead
+      for (let i = 0; i < targetIds.length; i += 1) {
+        const empId = targetIds[i];
+        const selectedEmp = employees.find(emp => emp.id === empId);
+        const empCode = resolveEmployeeCode(selectedEmp) || selectedEmp?.short_code || task?.employee_code || 'TOSBS';
+        const taskId = isEditMode && task?.id
+          ? task.id
+          : targetIds.length === 1
+          ? `task_${baseTs}`
+          : `task_${baseTs}_${i + 1}_${Math.random().toString(36).slice(2, 5)}`;
+
+        const preservedCompliance = task?.compliance
+          ? {
+              ...task.compliance,
+              internal_target_date: dueDate || task.compliance.internal_target_date,
+              reviewing_lead: reviewerName.trim() || task.compliance.reviewing_lead
+            }
+          : null;
+
+        const preservedReview = task?.review
+          ? {
+              ...task.review,
+              current_reviewer: reviewerName.trim() || task.review.current_reviewer
+            }
+          : {
+              current_reviewer: reviewerName.trim() || assignedBy.trim() || currentUser?.name || 'Task Lead',
+              review_status: 'not_submitted',
+              submission_count: 0,
+              revision_count: 0,
+              first_time_approved: null,
+              approved_at: null,
+              approved_by: null,
+              review_started_at: null,
+              active_rework: null,
+              history: [],
+              sla_reminder_log: { sent_keys: [] }
+            };
+
+        const taskPayload = {
+          id: taskId,
+          employee_id: empId,
+          employee_name: selectedEmp?.full_name || task?.employee_name || 'Employee',
+          employee_code: empCode,
+          employee_position: selectedEmp?.position || task?.employee_position || 'Associate',
+          title: title.trim(),
+          category: category,
+          priority: priority,
+          due_date: dueDate,
+          description: description.trim(),
+          estimated_hours: estimatedHours,
+          assigned_by: assignedBy.trim() || currentUser?.name || 'Task Lead',
+          assigned_at: task?.assigned_at || now,
+          status: task?.status || 'assigned',
+          submission_notes: task?.submission_notes || '',
+          deliverable_url: task?.deliverable_url || '',
+          submitted_at: task?.submitted_at || null,
+          completed_at: task?.completed_at || null,
+          scorecard: task?.scorecard || null,
+          client_delay: task?.client_delay || null,
+          review: preservedReview,
+          ...(task?.is_compliance || preservedCompliance ? { is_compliance: true, compliance: preservedCompliance } : {}),
+          updated_at: now
+        };
+
+        const fileName = `TOSBS_Task_${taskId}.json`;
+
+        if (isEditMode && task?.doc_id) {
+          const { error: updErr } = await supabase
+            .from('employee_documents')
+            .update({
+              employee_id: empId,
+              file_name: fileName,
+              file_url: JSON.stringify(taskPayload),
+              uploaded_at: now
+            })
+            .eq('id', task.doc_id);
+          if (updErr) throw updErr;
+        } else {
+          const { data: insData, error: insErr } = await supabase
+            .from('employee_documents')
+            .insert([{
+              employee_id: empId,
+              document_type: 'performance_task',
+              file_name: fileName,
+              file_url: JSON.stringify(taskPayload),
+              uploaded_at: now
+            }])
+            .select();
+          if (insErr) throw insErr;
+          if (insData && insData[0]) {
+            taskPayload.doc_id = insData[0].id;
           }
-        : null;
-
-      const preservedReview = task?.review
-        ? {
-            ...task.review,
-            current_reviewer: reviewerName.trim() || task.review.current_reviewer
-          }
-        : {
-            current_reviewer: reviewerName.trim() || assignedBy.trim() || currentUser?.name || 'Task Lead',
-            review_status: 'not_submitted',
-            submission_count: 0,
-            revision_count: 0,
-            first_time_approved: null,
-            approved_at: null,
-            approved_by: null,
-            review_started_at: null,
-            active_rework: null,
-            history: [],
-            sla_reminder_log: { sent_keys: [] }
-          };
-
-      const taskPayload = {
-        id: taskId,
-        employee_id: selectedEmpId,
-        employee_name: selectedEmp?.full_name || task?.employee_name || 'Employee',
-        employee_code: selectedEmp?.short_code || task?.employee_code || 'TOSBS',
-        employee_position: selectedEmp?.position || task?.employee_position || 'Associate',
-        title: title.trim(),
-        category: category,
-        priority: priority,
-        due_date: dueDate,
-        description: description.trim(),
-        estimated_hours: estimatedHours,
-        assigned_by: assignedBy.trim() || currentUser?.name || 'Task Lead',
-        assigned_at: task?.assigned_at || now,
-        status: task?.status || 'assigned',
-        submission_notes: task?.submission_notes || '',
-        deliverable_url: task?.deliverable_url || '',
-        submitted_at: task?.submitted_at || null,
-        completed_at: task?.completed_at || null,
-        scorecard: task?.scorecard || null,
-        client_delay: task?.client_delay || null,
-        review: preservedReview,
-        ...(task?.is_compliance || preservedCompliance ? { is_compliance: true, compliance: preservedCompliance } : {}),
-        updated_at: now
-      };
-
-      const fileName = `TOSBS_Task_${taskId}.json`;
-
-      if (isEditMode && task?.doc_id) {
-        // Update existing document in employee_documents
-        const { error: updErr } = await supabase
-          .from('employee_documents')
-          .update({
-            employee_id: selectedEmpId,
-            file_name: fileName,
-            file_url: JSON.stringify(taskPayload),
-            uploaded_at: now
-          })
-          .eq('id', task.doc_id);
-        if (updErr) throw updErr;
-      } else {
-        // Insert new document in employee_documents
-        const { data: insData, error: insErr } = await supabase
-          .from('employee_documents')
-          .insert([{
-            employee_id: selectedEmpId,
-            document_type: 'performance_task',
-            file_name: fileName,
-            file_url: JSON.stringify(taskPayload),
-            uploaded_at: now
-          }])
-          .select();
-        if (insErr) throw insErr;
-        if (insData && insData[0]) {
-          taskPayload.doc_id = insData[0].id;
         }
+
+        // Phase 5: Notify employee on new task assignment or reassignment (deduplicated)
+        if (!isEditMode && empId) {
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: empId,
+              title: `📌 New Task Assigned — ${taskPayload.title}`,
+              message: `You have been assigned "${taskPayload.title}" (${taskPayload.category}) by ${taskPayload.assigned_by}. Internal due date: ${taskPayload.due_date}.`,
+              category: taskPayload.is_compliance ? 'compliance' : 'tasks',
+              event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
+              dedupe_key: `assign_${taskId}_${empId}`,
+              target_type: taskPayload.is_compliance ? 'compliance' : 'task',
+              target_id: taskId,
+              target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
+              recipient_scope: 'employee',
+              created_at: now
+            },
+            { existingNotifications }
+          );
+        } else if (isEditMode && task?.employee_id && task.employee_id !== empId) {
+          await dispatchNotification(
+            supabase,
+            {
+              employee_id: empId,
+              title: `🔄 Task Assigned to You — ${taskPayload.title}`,
+              message: `"${taskPayload.title}" was reassigned to you by ${currentUser?.name || taskPayload.assigned_by}. Due date: ${taskPayload.due_date}.`,
+              category: taskPayload.is_compliance ? 'compliance' : 'tasks',
+              event_type: NOTIFICATION_EVENTS.TASK_REASSIGNED,
+              dedupe_key: `reassign_${taskId}_${empId}_${now.slice(0, 16)}`,
+              target_type: taskPayload.is_compliance ? 'compliance' : 'task',
+              target_id: taskId,
+              target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
+              recipient_scope: 'employee',
+              created_at: now
+            },
+            { existingNotifications }
+          );
+        }
+
+        savedPayloads.push(taskPayload);
       }
 
-      // Phase 5: Notify employee on new task assignment or reassignment (deduplicated)
-      if (!isEditMode && selectedEmpId) {
-        await dispatchNotification(
-          supabase,
-          {
-            employee_id: selectedEmpId,
-            title: `📌 New Task Assigned — ${taskPayload.title}`,
-            message: `You have been assigned "${taskPayload.title}" (${taskPayload.category}) by ${taskPayload.assigned_by}. Internal due date: ${taskPayload.due_date}.`,
-            category: taskPayload.is_compliance ? 'compliance' : 'tasks',
-            event_type: NOTIFICATION_EVENTS.TASK_ASSIGNED,
-            dedupe_key: `assign_${taskId}_${selectedEmpId}`,
-            target_type: taskPayload.is_compliance ? 'compliance' : 'task',
-            target_id: taskId,
-            target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
-            recipient_scope: 'employee',
-            created_at: now
-          },
-          { existingNotifications }
-        );
-      } else if (isEditMode && task?.employee_id && task.employee_id !== selectedEmpId) {
-        await dispatchNotification(
-          supabase,
-          {
-            employee_id: selectedEmpId,
-            title: `🔄 Task Assigned to You — ${taskPayload.title}`,
-            message: `"${taskPayload.title}" was reassigned to you by ${currentUser?.name || taskPayload.assigned_by}. Due date: ${taskPayload.due_date}.`,
-            category: taskPayload.is_compliance ? 'compliance' : 'tasks',
-            event_type: NOTIFICATION_EVENTS.TASK_REASSIGNED,
-            dedupe_key: `reassign_${taskId}_${selectedEmpId}_${now.slice(0, 16)}`,
-            target_type: taskPayload.is_compliance ? 'compliance' : 'task',
-            target_id: taskId,
-            target_lead: taskPayload.review?.current_reviewer || taskPayload.assigned_by,
-            recipient_scope: 'employee',
-            created_at: now
-          },
-          { existingNotifications }
-        );
-      }
-
-      setSuccessMsg(isEditMode ? 'Task updated successfully!' : 'Task assigned to employee successfully!');
-      onTaskSaved(taskPayload);
+      setSuccessMsg(
+        isEditMode
+          ? 'Task updated successfully!'
+          : savedPayloads.length > 1
+          ? `Task assigned to ${savedPayloads.length} employees successfully!`
+          : 'Task assigned to employee successfully!'
+      );
+      onTaskSaved(savedPayloads.length === 1 ? savedPayloads[0] : savedPayloads);
       setTimeout(() => {
         onClose();
       }, 700);
@@ -551,33 +586,136 @@ export const TaskModal = ({
               </div>
             </form>
           ) : (
-            /* CREATE / EDIT MODE (FOR RUCHI / HR ADMIN) */
+            /* CREATE / EDIT MODE (ALL 4 LEAD & HR LOGINS) */
             <form onSubmit={handleSaveTask}>
-              {/* Employee Selector */}
-              <div className="form-group" style={{ marginBottom: '0.85rem' }}>
-                <label className="form-label">Assign To Employee *</label>
-                <select
-                  className="form-input"
-                  value={selectedEmpId}
-                  onChange={(e) => setSelectedEmpId(e.target.value)}
-                  required
-                >
-                  {employees.map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.full_name} ({emp.short_code || 'EMP'}) — {emp.position || 'Associate'}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {/* Employee Selector: single assignee on Edit; 1 or multiple assignees on Create */}
+              {isEditMode ? (
+                <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                  <label className="form-label">Assign To Employee *</label>
+                  <select
+                    className="form-input"
+                    value={selectedEmpId}
+                    onChange={(e) => setSelectedEmpId(e.target.value)}
+                    required
+                  >
+                    {assignableEmployees.map(emp => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.full_name} ({resolveEmployeeCode(emp) || emp.short_code || 'EMP'}) — {emp.position || 'Associate'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="form-group" style={{ marginBottom: '0.85rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '6px' }}>
+                    <label className="form-label" style={{ margin: 0 }}>
+                      Assign To Employee(s) * <span style={{ fontWeight: 700, color: '#b45309' }}>({selectedEmpIds.length} selected)</span>
+                    </label>
+                    <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEmpIds(assignableEmployees.map(emp => emp.id))}
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', fontWeight: 700, borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', color: '#0f172a', cursor: 'pointer' }}
+                      >
+                        Select All ({assignableEmployees.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedEmpIds([])}
+                        style={{ padding: '2px 8px', fontSize: '0.72rem', fontWeight: 700, borderRadius: '6px', border: '1px solid #e2e8f0', backgroundColor: '#ffffff', color: '#64748b', cursor: 'pointer' }}
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    className="form-input"
+                    placeholder="Filter team members by name or code..."
+                    value={assigneeSearch}
+                    onChange={(e) => setAssigneeSearch(e.target.value)}
+                    style={{ marginBottom: '6px', fontSize: '0.82rem', padding: '0.45rem 0.7rem' }}
+                  />
+                  <div style={{
+                    maxHeight: '165px',
+                    overflowY: 'auto',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '10px',
+                    padding: '0.45rem',
+                    backgroundColor: '#f8fafc',
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                    gap: '0.4rem'
+                  }}>
+                    {assignableEmployees
+                      .filter(emp => {
+                        if (!assigneeSearch.trim()) return true;
+                        const q = assigneeSearch.toLowerCase().trim();
+                        const code = (resolveEmployeeCode(emp) || emp.short_code || '').toLowerCase();
+                        return String(emp.full_name || '').toLowerCase().includes(q) || code.includes(q);
+                      })
+                      .map(emp => {
+                        const checked = selectedEmpIds.includes(emp.id);
+                        const empCode = resolveEmployeeCode(emp) || emp.short_code || 'EMP';
+                        return (
+                          <label
+                            key={emp.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '8px',
+                              padding: '6px 9px',
+                              borderRadius: '8px',
+                              border: `1px solid ${checked ? '#c8922a' : '#e2e8f0'}`,
+                              backgroundColor: checked ? '#fffbeb' : '#ffffff',
+                              cursor: 'pointer',
+                              fontSize: '0.8rem',
+                              color: '#0f172a'
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                const isChecked = e.target.checked;
+                                setSelectedEmpIds(prev =>
+                                  isChecked
+                                    ? Array.from(new Set([...prev, emp.id]))
+                                    : prev.filter(id => id !== emp.id)
+                                );
+                              }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {emp.full_name}
+                              </div>
+                              <div style={{ fontSize: '0.68rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {empCode} • {emp.position || 'Associate'}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
 
               {/* Phase 5: Live Workload Check & Overload Indicator before Assignment */}
-              <WorkloadAssignmentBanner
-                employeeId={selectedEmpId}
-                employees={employees}
-                performanceTasks={performanceTasks}
-                excludeTaskId={task?.id}
-                newEstimatedHours={estimatedHours}
-              />
+              {(isEditMode ? [selectedEmpId] : selectedEmpIds.slice(0, 3)).filter(Boolean).map((eid) => (
+                <WorkloadAssignmentBanner
+                  key={`wl_${eid}`}
+                  employeeId={eid}
+                  employees={employees}
+                  performanceTasks={performanceTasks}
+                  excludeTaskId={task?.id}
+                  newEstimatedHours={estimatedHours}
+                />
+              ))}
+              {!isEditMode && selectedEmpIds.length > 3 && (
+                <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '-0.5rem', marginBottom: '0.85rem' }}>
+                  Showing workload checks for first 3 of {selectedEmpIds.length} selected employees. See Workload Radar for all members.
+                </div>
+              )}
 
               {/* Task Title */}
               <div className="form-group" style={{ marginBottom: '1.1rem' }}>

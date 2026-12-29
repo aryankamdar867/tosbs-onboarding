@@ -24,6 +24,42 @@ export const getScorecardGradeInfo = (pct) => {
 };
 
 /**
+ * Builds a normalized 5-pillar / 50-point Monthly Evaluation payload for a Monthly Report Card.
+ */
+export const buildMonthlyEvaluationPayload = ({
+  ratings = {},
+  evaluatedBy = 'Task Lead',
+  evaluatorRole = 'lead',
+  evaluatedAt = new Date().toISOString()
+}) => {
+  const cleanRatings = {};
+  let totalScore = 0;
+
+  for (const p of SCORECARD_PILLARS) {
+    const raw = Number(ratings?.[p.key]);
+    const clamped = Number.isNaN(raw) ? 0 : Math.max(0, Math.min(p.max, Math.round(raw * 10) / 10));
+    cleanRatings[p.key] = clamped;
+    totalScore += clamped;
+  }
+
+  const roundedTotal = Math.round(totalScore * 10) / 10;
+  const pct = Math.round((roundedTotal / 50) * 100);
+  const gradeInfo = getScorecardGradeInfo(pct);
+
+  return {
+    ratings: cleanRatings,
+    total_score: roundedTotal,
+    percentage: pct,
+    grade: gradeInfo.grade,
+    grade_label: gradeInfo.label,
+    evaluated_by: evaluatedBy || 'Task Lead',
+    evaluator_role: evaluatorRole || 'lead',
+    evaluated_at: evaluatedAt,
+    source: 'monthly_evaluation'
+  };
+};
+
+/**
  * Converts a timestamp or date string to YYYY-MM-DD in IST (+05:30).
  */
 export const toISTDateStr = (value) => {
@@ -350,7 +386,17 @@ export const computeMonthlyEmployeeReport = ({
       ? Math.round(resubmissionDurations.reduce((a, b) => a + b, 0) / resubmissionDurations.length)
       : null;
 
-  // Scorecard Integration (5-pillar / 50-point scale)
+  // Rating Integration: Monthly 5-pillar evaluation on the report card takes precedence,
+  // with full read-only fallback for historical per-task scorecards.
+  const monthlyEval = existingReport?.monthly_evaluation?.ratings
+    ? buildMonthlyEvaluationPayload({
+        ratings: existingReport.monthly_evaluation.ratings,
+        evaluatedBy: existingReport.monthly_evaluation.evaluated_by || generatedBy,
+        evaluatorRole: existingReport.monthly_evaluation.evaluator_role || 'lead',
+        evaluatedAt: existingReport.monthly_evaluation.evaluated_at || existingReport?.finalized_at || new Date().toISOString()
+      })
+    : null;
+
   const scTasksInMonth = completedDuringMonth.filter(t => t.scorecard && t.scorecard.ratings);
   const scEvalOnlyInMonth = activeInMonth.filter(t => {
     if (!t.scorecard?.ratings || completedDuringMonth.includes(t)) return false;
@@ -360,10 +406,25 @@ export const computeMonthlyEmployeeReport = ({
   const monthScorecards = [...scTasksInMonth, ...scEvalOnlyInMonth].map(t => t.scorecard);
 
   let scorecardMetrics;
-  if (monthScorecards.length === 0) {
+  if (monthlyEval) {
+    scorecardMetrics = {
+      scorecards_issued: 1,
+      has_data: true,
+      source: 'monthly_evaluation',
+      pillar_averages: monthlyEval.ratings,
+      overall_average_score: monthlyEval.total_score,
+      overall_percentage: monthlyEval.percentage,
+      grade: monthlyEval.grade,
+      grade_label: monthlyEval.grade_label,
+      evaluated_by: monthlyEval.evaluated_by,
+      evaluated_at: monthlyEval.evaluated_at,
+      previous_month: null
+    };
+  } else if (monthScorecards.length === 0) {
     scorecardMetrics = {
       scorecards_issued: 0,
       has_data: false,
+      source: 'pending_monthly_rating',
       pillar_averages: {
         quality: null,
         timeliness: null,
@@ -374,7 +435,7 @@ export const computeMonthlyEmployeeReport = ({
       overall_average_score: null,
       overall_percentage: null,
       grade: 'Insufficient Data',
-      grade_label: 'No evaluated scorecards recorded for this reporting month',
+      grade_label: 'Monthly 5-pillar rating pending on report card',
       previous_month: null
     };
   } else {
@@ -397,6 +458,7 @@ export const computeMonthlyEmployeeReport = ({
     scorecardMetrics = {
       scorecards_issued: monthScorecards.length,
       has_data: true,
+      source: 'legacy_task_scorecards',
       pillar_averages: pillarAvg,
       overall_average_score: overallAvg,
       overall_percentage: overallPct,
@@ -511,6 +573,7 @@ export const computeMonthlyEmployeeReport = ({
       statutory_deadlines_missed: statutoryMissed
     },
     scorecard_metrics: scorecardMetrics,
+    monthly_evaluation: monthlyEval,
     feedback: {
       strengths: defaultStrengths,
       areas_for_improvement: defaultImprovements,
