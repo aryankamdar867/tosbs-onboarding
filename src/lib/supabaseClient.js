@@ -8,10 +8,32 @@ const isSupabaseConfigured = supabaseUrl && supabaseAnonKey &&
   supabaseUrl !== 'your_supabase_project_url' && 
   supabaseAnonKey !== 'your_supabase_anon_key';
 
+const clearLegacyLocalStorageAuthTokens = () => {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    Object.keys(window.localStorage).forEach((key) => {
+      if (key && key.startsWith('sb-') && key.includes('-auth-token')) {
+        window.localStorage.removeItem(key);
+      }
+    });
+  } catch {
+    // ignore storage cleanup errors
+  }
+};
+
 let supabase;
 
 if (isSupabaseConfigured) {
-  supabase = createClient(supabaseUrl, supabaseAnonKey);
+  // Never persist Supabase auth tokens in localStorage across browser/tab closes (prevents auto-login to HR/admin portals)
+  clearLegacyLocalStorageAuthTokens();
+  supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: true,
+      storage: typeof window !== 'undefined' ? window.sessionStorage : undefined,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+    },
+  });
   console.log('TOSBS ONBOARDING: Supabase initialized successfully!');
 } else {
   console.warn('TOSBS ONBOARDING: Supabase credentials not found. Falling back to LocalStorage Database Emulator.');

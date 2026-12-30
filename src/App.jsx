@@ -238,8 +238,17 @@ const getAnnouncementDates = (ann) => {
 };
 
 function App() {
-  const [currentView, setCurrentView] = useState('splash');
-  const [inviteToken, setInviteToken] = useState('');
+  const [currentView, setCurrentView] = useState(() => {
+    if (typeof window === 'undefined') return 'splash';
+    const p = new URLSearchParams(window.location.search);
+    if (p.get('hr') === '1') return 'hr-login';
+    if (p.get('perf') === '1' || p.get('pms') === '1' || p.get('performance') === '1') return 'performance-login';
+    return 'splash';
+  });
+  const [inviteToken, setInviteToken] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('token') || '';
+  });
   const [showAnnouncement, setShowAnnouncement] = useState(false);
   const [announcementForm, setAnnouncementForm] = useState({ title: '', message: '', start_date: '', end_date: '', scheduled_date: '', image_url: '' });
   const [announcementImageFile, setAnnouncementImageFile] = useState(null);
@@ -556,8 +565,32 @@ function App() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    // Handle DigiLocker OAuth callback first (preserves same-tab employee session for RLS upsert)
+    const code = params.get('code');
+    const state = params.get('state');
+    if (code && state) {
+      handleDigiLockerCallback(code, state);
+      return;
+    }
+
+    // Explicit login routes must always land on login screens and never be bypassed by cached tokens
+    if (params.get('hr') === '1' || params.get('perf') === '1' || params.get('pms') === '1' || params.get('performance') === '1') {
+      Promise.resolve(supabase.auth?.signOut({ scope: 'local' })).catch(() => {});
+      return;
+    }
+
+    // Handle invite token
+    const token = params.get('token');
+    if (token) {
+      validateInviteToken(token);
+      return;
+    }
+
+    let cancelled = false;
     supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!session) return;
+      if (cancelled || !session) return;
 
       // Derive trusted role strictly from server-side portal_role_assignments / profiles RPC (never user_metadata)
       let serverSession = null;
@@ -566,16 +599,34 @@ function App() {
         if (!rpcErr) {
           serverSession = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
         }
-      } catch {}
+      } catch (err) {
+        console.warn('Portal role lookup skipped:', err);
+      }
 
+      if (cancelled) return;
       const role = String(serverSession?.portal_role || '').toLowerCase();
+
+      // Security requirement: NEVER auto-login into HR/Admin portal when the web app opens.
+      // Clear any cached HR/admin session so users always authenticate explicitly via the HR login form.
       if (role === 'hr' || role === 'admin') {
-        setHrUser({ email: session.user.email || 'hr@tosbs.com', name: serverSession?.display_name || 'HR Admin', role });
-        setCurrentView('hr-dashboard');
-        loadHrCelebrations();
-        loadPerformanceData();
-        loadMonthlyReports();
-      } else if (['lead_amar', 'lead_ruchi', 'lead_riya', 'lead_hr'].includes(role)) {
+        setHrUser(null);
+        setLeadUser(null);
+        setCurrentView('splash');
+        try {
+          sessionStorage.clear();
+          Object.keys(localStorage).forEach(key => {
+            if (key && key.startsWith('sb-') && key.includes('-auth-token')) {
+              localStorage.removeItem(key);
+            }
+          });
+          await supabase.auth.signOut({ scope: 'local' });
+        } catch (err) {
+          console.warn('HR session cleanup warning:', err);
+        }
+        return;
+      }
+
+      if (['lead_amar', 'lead_ruchi', 'lead_riya', 'lead_hr'].includes(role)) {
         const idMap = { lead_amar: 'amar', lead_ruchi: 'ruchi', lead_riya: 'riya', lead_hr: 'hr' };
         setLeadUser({
           id: idMap[role] || 'lead',
@@ -594,6 +645,7 @@ function App() {
           .select('*')
           .eq('id', serverSession.profile_id)
           .maybeSingle();
+        if (cancelled) return;
         if (data) {
           const blockCheck = await verifyActiveAccountBeforeLogin(data);
           if (blockCheck.blocked) {
@@ -616,26 +668,9 @@ function App() {
       }
     });
 
-    const params = new URLSearchParams(window.location.search);
-
-    // Handle DigiLocker OAuth callback
-    const code = params.get('code');
-    const state = params.get('state');
-    if (code && state) {
-      handleDigiLockerCallback(code, state);
-      return;
-    }
-
-    // Manual HR access via URL param (?hr=1), in addition to the small link on splash
-    if (params.get('hr') === '1') { setCurrentView('hr-login'); return; }
-    if (params.get('perf') === '1' || params.get('pms') === '1' || params.get('performance') === '1') {
-      setCurrentView('performance-login');
-      return;
-    }
-
-    // Handle invite token
-    const token = params.get('token');
-    if (token) { setInviteToken(token); validateInviteToken(token); }
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const loadEmployees = async () => {
