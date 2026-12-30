@@ -553,32 +553,32 @@ export const PerformanceDashboard = ({
                 Lead: {leadUser?.name}
               </span>
             </div>
-            <h1 style={{ fontSize: '1.65rem', fontWeight: 800, margin: '0 0 2px', color: '#0f172a' }}>
-              {activeTab === 'my_tasks'
-                ? `Tasks Assigned by ${leadUser?.name}`
-                : activeTab === 'awaiting_review'
-                ? 'Deliverables Awaiting Lead Review'
-                : activeTab === 'blocked_client_docs'
-                ? 'Deliverables Blocked on Client Documents'
-                : activeTab === 'compliance_calendar'
-                ? 'Statutory & Compliance Calendar'
-                : activeTab === 'monthly_reports'
-                ? 'Monthly Employee Performance Report Cards'
-                : activeTab === 'workload_radar'
-                ? 'Team Workload Radar & Capacity Overview'
-                : activeTab === 'scorecards'
-                ? 'Official Task Scorecards Archive'
-                : 'All Company Tasks & Deliverables'}
-            </h1>
-            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--color-text-secondary)' }}>
-              {activeTab === 'compliance_calendar'
-                ? 'Manage GST, Income Tax, TDS & Audit statutory deadlines, internal targets, and compliance tasks.'
-                : activeTab === 'monthly_reports'
-                ? 'Generate, review, add lead feedback, finalize snapshots, and export monthly employee performance reports.'
-                : activeTab === 'workload_radar'
-                ? 'Monitor employee active task load, estimated hours, bottlenecks, and available team capacity.'
-                : 'Assign deliverables, track progress, review submissions, and rate employees monthly.'}
-            </p>
+            {activeTab !== 'my_tasks' && (
+              <h1 style={{ fontSize: '1.65rem', fontWeight: 800, margin: '2px 0 2px', color: '#0f172a' }}>
+                {activeTab === 'awaiting_review'
+                  ? 'Deliverables Awaiting Lead Review'
+                  : activeTab === 'blocked_client_docs'
+                  ? 'Deliverables Blocked on Client Documents'
+                  : activeTab === 'compliance_calendar'
+                  ? 'Statutory & Compliance Calendar'
+                  : activeTab === 'monthly_reports'
+                  ? 'Monthly Employee Performance Report Cards'
+                  : activeTab === 'workload_radar'
+                  ? 'Team Workload Radar & Capacity Overview'
+                  : activeTab === 'scorecards'
+                  ? 'Official Task Scorecards Archive'
+                  : 'All Company Tasks & Deliverables'}
+              </h1>
+            )}
+            {(activeTab === 'compliance_calendar' || activeTab === 'monthly_reports' || activeTab === 'workload_radar') && (
+              <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--color-text-secondary)' }}>
+                {activeTab === 'compliance_calendar'
+                  ? 'Manage GST, Income Tax, TDS & Audit statutory deadlines, internal targets, and compliance tasks.'
+                  : activeTab === 'monthly_reports'
+                  ? 'Generate, review, add lead feedback, finalize snapshots, and export monthly employee performance reports.'
+                  : 'Monitor employee active task load, estimated hours, bottlenecks, and available team capacity.'}
+              </p>
+            )}
           </div>
 
           {/* Icon-only Notifications & Refresh controls */}
